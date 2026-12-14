@@ -8,20 +8,25 @@ from .pages import hidden
 
 COPY = """
 document.querySelectorAll('[data-copy]').forEach(button => {
+  const label = button.innerHTML;
+  let reset;
+  const restore = () => { button.innerHTML = label; };
+  document.addEventListener('site-language-change', restore);
   button.onclick = async () => {
     const field = document.getElementById(button.dataset.copy);
-    const ru = document.documentElement.lang === 'ru';
+    let copied = false;
     try {
       await navigator.clipboard.writeText(field.value);
-      button.textContent = ru ? 'Скопировано' : 'Copied';
+      copied = true;
     } catch {
       field.focus();
       field.select();
-      button.textContent = ru ? 'Текст выделен — скопируйте вручную' : 'Selected — copy manually';
     }
-    setTimeout(() => {
-      button.textContent = document.documentElement.lang === 'ru' ? 'Скопировать' : 'Copy';
-    }, 2000);
+    const ru = document.documentElement.lang === 'ru';
+    button.textContent = copied ? (ru ? 'Скопировано' : 'Copied')
+      : (ru ? 'Текст выделен — скопируйте вручную' : 'Selected — copy manually');
+    clearTimeout(reset);
+    reset = setTimeout(restore, 2000);
   };
 });
 """

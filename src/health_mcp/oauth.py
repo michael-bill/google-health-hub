@@ -6,6 +6,7 @@ import json
 import re
 import secrets
 import time
+from html import escape
 from urllib.parse import urlencode, urlsplit
 
 from mcp.server.auth.provider import (
@@ -29,11 +30,11 @@ from starlette.routing import Route
 
 from .admin import Admin
 from .catalog import DELETE, GOOGLE_SCOPE, GOOGLE_WRITES, MUTATIONS, READ, SCOPES, WRITE
-from .connection_pages import INVITE_COOKIE, language
+from .connection_pages import INVITE_COOKIE, connection_page, language, text
 from .consent import connection_error, consent_page
 from .errors import HealthError
 from .oauth_store import OAuthStore
-from .pages import SECURE_HEADERS, page
+from .pages import SECURE_HEADERS
 from .store import digest
 
 MCP_SCOPES = [READ, WRITE, DELETE]
@@ -220,13 +221,19 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         except HealthError as exc:
             return connection_error(exc.code, lang)
 
-    def start_admin_login(self):
+    def start_admin_login(self, lang):
         self.repository.prune()
         key, state, browser, verifier = (secrets.token_urlsafe(32) for _ in range(4))
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT COUNT(*) FROM oauth_pending").fetchone()[0] >= 500:
-                return page("Too many pending logins", "<p>Try again later.</p>", 429)
+                return connection_page(
+                    lang,
+                    "Слишком много попыток входа",
+                    "Too many pending logins",
+                    "<p>" + text("Попробуйте чуть позже.", "Try again later.") + "</p>",
+                    status=429,
+                )
             db.execute(
                 "INSERT INTO oauth_pending(id, client_id, params, expires_at, browser_hash, "
                 "google_state_hash, encrypted_verifier) VALUES(?,?,?,?,?,?,?)",
@@ -241,7 +248,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 ),
             )
         return self.google_redirect(
-            [GOOGLE_SCOPE + "profile.readonly"], state, browser, verifier, admin=True
+            [GOOGLE_SCOPE + "profile.readonly"], state, browser, verifier, admin=True, lang=lang
         )
 
     def google_redirect(self, scopes, google_state, browser, verifier, *, admin=False, lang="ru"):
@@ -473,6 +480,28 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             "/oauth/google/callback",
         } or path.startswith("/.well-known/")
 
+    def homepage(self, request: Request):
+        body = (
+            "<p>"
+            + text(
+                "Укажите этот адрес в настройках MCP-клиента и выберите OAuth.",
+                "Enter this URL in your MCP client and select OAuth.",
+            )
+            + f"</p><section><code>{escape(self.resource)}</code></section><p>"
+            + text(
+                "Для первого входа попросите приглашение у владельца сервера.",
+                "Ask the server owner for an invitation before your first sign-in.",
+            )
+            + "</p>"
+        )
+        if self.admin.owner:
+            body += (
+                '<p><a href="/admin">' + text("Управление доступом", "Manage access") + "</a></p>"
+            )
+        return connection_page(
+            language(request), "Подключите Google Health", "Connect Google Health", body
+        )
+
     def routes(self):
         routes = create_auth_routes(
             self,
@@ -494,13 +523,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             [
                 Route("/oauth/consent", self.consent, methods=["GET", "POST"]),
                 Route("/oauth/google/callback", self.callback),
-                Route(
-                    "/",
-                    lambda request: page(
-                        "Google Health MCP",
-                        "<p>Connect an MCP client to <code>/mcp</code> to sign in.</p><p>New users need an invitation from the server owner.</p>",
-                    ),
-                ),
+                Route("/", self.homepage),
             ]
         )
         routes.extend(self.admin.routes())

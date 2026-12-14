@@ -3,9 +3,9 @@
 from datetime import date, timedelta
 from html import escape
 
-from .pages import page
+from .connection_pages import localized_attr, localized_page, text
 
-PERIODS = {"7": "7 дней", "30": "30 дней", "90": "90 дней"}
+PERIODS = ("7", "30", "90")
 
 STYLE = """
 .tabs,.periods{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
@@ -22,9 +22,9 @@ STYLE = """
 .metrics b{font:600 30px/1.3 system-ui;letter-spacing:-.03em}.metrics small{color:#314643}
 .chart{margin-bottom:20px}.chart h2{margin:0;font-size:18px}
 .bars{display:flex;align-items:stretch;gap:clamp(1px,0.2vw,3px);height:132px;margin:18px 0 5px;border-bottom:1px solid #cbdcd7}
-.bars span{flex:1;min-width:0;display:flex;align-items:end;justify-content:center;cursor:pointer}
+.bars > span{flex:1;min-width:0;display:flex;align-items:end;justify-content:center;cursor:pointer}
 .bars i{display:block;width:min(100%,36px);border-radius:8px 8px 0 0;background:#54ad97}
-.bars span:hover i,.bars span:focus i{background:#006b5d}
+.bars > span:hover i,.bars > span:focus i{background:#006b5d}
 .chart output{font-size:14px;min-height:22px;color:#245c4b;display:block;margin:10px 0 0}
 .totals{border-top:1px solid #e1e9e5;padding-top:14px;margin-top:12px}
 .totals b{font-size:18px}.totals small{font-size:13px}
@@ -39,17 +39,29 @@ td code{white-space:normal}td:first-child{white-space:normal;overflow-wrap:anywh
 
 CHART = """
 const detail = document.querySelector('.chart output');
-for (const day of document.querySelectorAll('.bars span')) {
-  const show = () => { detail.textContent = day.getAttribute('aria-label'); };
-  day.addEventListener('focus', show);
-  day.addEventListener('pointerenter', show);
-  day.addEventListener('click', show);
+const bars = document.querySelectorAll('.bars span');
+if (detail && bars.length) {
+  let selected = bars[bars.length - 1];
+  const update = () => { detail.textContent = selected.getAttribute('aria-label'); };
+  for (const day of bars) {
+    const select = () => {
+      selected = day;
+      update();
+    };
+    day.addEventListener('focus', select);
+    day.addEventListener('pointerenter', select);
+    day.addEventListener('click', select);
+  }
+  document.addEventListener('site-language-change', update);
 }
 """
 
 
 def tabs(*, stats: bool):
-    links = (("/admin", "Приглашения", not stats), ("/admin?view=stats", "Статистика", stats))
+    links = (
+        ("/admin", text("Приглашения", "Invitations"), not stats),
+        ("/admin?view=stats", text("Статистика", "Statistics"), stats),
+    )
     items = []
     for url, label, active in links:
         selected = ' aria-current="page"' if active else ""
@@ -61,59 +73,91 @@ def number(value: int) -> str:
     return f"{value:,}".replace(",", " ")
 
 
-def chart(report):
-    count = report["days"]
+def chart(report, lang):
     first = date.fromisoformat(report["since"])
     daily = {r["day"]: r for r in report["by_day"]}
     maximum = max((r["calls"] for r in daily.values()), default=0)
     bars = []
-    for index in range(count):
+    for index in range(report["days"]):
         day = first + timedelta(days=index)
         row = daily.get(day.isoformat(), {})
         calls = row.get("calls", 0)
+        users = row.get("active_users", 0)
         height = max(1.5, 100 * calls / maximum) if calls else 0
-        label = f"{day:%d.%m} · Вызовы {number(calls)} · Пользователи {row.get('active_users', 0)}"
+        ru = f"{day:%d.%m} · Вызовы {number(calls)} · Пользователи {number(users)}"
+        en = f"{day:%Y-%m-%d} · Calls {number(calls)} · Users {number(users)}"
+        label = localized_attr("aria-label", lang, ru, en)
         bars.append(
-            f'<span tabindex="0" role="img" aria-label="{label}"><i style="height:{height:.2f}%"></i></span>'
+            f'<span tabindex="0" role="img" {label}><i style="height:{height:.2f}%"></i></span>'
         )
     return (
-        '<div class="line"><h2>Вызовы по дням</h2>'
-        f"<small>Пик за день · {number(maximum)}</small></div>"
-        f'<div class="bars">{"".join(bars)}</div>'
-        f'<div class="line"><small>{first:%d.%m}</small><small>Сегодня · UTC</small></div>'
-        f"<output>{label}</output>"
+        '<div class="line"><h2>'
+        + text("Вызовы по дням", "Daily calls")
+        + "</h2><small>"
+        + text("Пик за день", "Daily peak")
+        + f" · {number(maximum)}</small></div>"
+        + f'<div class="bars">{"".join(bars)}</div><div class="line"><small>'
+        + text(f"{first:%d.%m}", f"{first:%Y-%m-%d}")
+        + "</small><small>"
+        + text("Сегодня · UTC", "Today · UTC")
+        + "</small></div>"
+        + f"<output>{text(ru, en)}</output>"
     )
 
 
-def stats_page(report, logout):
+def metric(ru: str, en: str, value: str, *, unit=""):
+    return f"<div><small>{text(ru, en)}</small><b>{value}{unit}</b></div>"
+
+
+def stats_page(lang, report, logout):
     tools = report["by_tool"]
     calls = sum(r["calls"] for r in tools)
     failures = sum(r["errors"] for r in tools)
     latency = sum(r["avg_ms"] * r["calls"] for r in tools)
     periods = []
-    for value, label in PERIODS.items():
-        current = ' aria-current="true"' if int(value) == report["days"] else ""
-        periods.append(f'<a href="/admin?view=stats&amp;days={value}"{current}>{label}</a>')
+    for value in PERIODS:
+        selected = ' aria-current="true"' if int(value) == report["days"] else ""
+        label = text(f"{value} дней", f"{value} days")
+        periods.append(f'<a href="/admin?view=stats&amp;days={value}"{selected}>{label}</a>')
     body = [
         tabs(stats=True),
         f'<div class="line"><nav class="periods">{"".join(periods)}</nav>{logout}</div>',
         '<div class="metrics">',
-        f"<div><small>Вызовы</small><b>{number(calls)}</b></div>",
-        f"<div><small>Пользователи</small><b>{number(len(report['by_user']))}</b></div>",
-        f"<div><small>Сбои</small><b>{number(failures)}</b></div></div>",
+        metric("Вызовы", "Calls", number(calls)),
+        metric("Пользователи", "Users", number(len(report["by_user"]))),
+        metric("Сбои", "Failures", number(failures)),
+        "</div>",
     ]
     if calls:
+        columns = (
+            ("Название", "Name"),
+            ("Вызовы", "Calls"),
+            ("Сбои", "Failures"),
+            ("Ср. мс", "Avg. ms"),
+        )
         body.extend(
             [
                 '<section class="chart">',
-                chart(report),
+                chart(report, lang),
                 '<div class="line totals">',
-                f"<div><small>Запросы к Google</small><b>{number(sum(t['google_requests'] for t in tools))}</b></div>",
-                f"<div><small>Попадания в кэш</small><b>{number(sum(t['cache_hits'] for t in tools))}</b></div>",
-                f"<div><small>Среднее время</small><b>{number(round(latency / calls))} мс</b></div>",
-                "</div></section><h2>Инструменты</h2>",
-                '<section class="table"><table><thead><tr><th>Название</th><th>Вызовы</th>'
-                "<th>Сбои</th><th>Ср. мс</th></tr></thead><tbody>",
+                metric(
+                    "Запросы к Google",
+                    "Google requests",
+                    number(sum(t["google_requests"] for t in tools)),
+                ),
+                metric(
+                    "Попадания в кэш", "Cache hits", number(sum(t["cache_hits"] for t in tools))
+                ),
+                metric(
+                    "Среднее время",
+                    "Average latency",
+                    number(round(latency / calls)),
+                    unit=text(" мс", " ms"),
+                ),
+                "</div></section><h2>" + text("Инструменты", "Tools") + "</h2>",
+                '<section class="table"><table><thead><tr>'
+                + "".join(f"<th>{text(ru, en)}</th>" for ru, en in columns)
+                + "</tr></thead><tbody>",
             ]
         )
         for row in tools:
@@ -123,15 +167,33 @@ def stats_page(report, logout):
             )
         body.append("</tbody></table></section>")
         if report["errors"]:
-            body.append('<h2>Причины сбоев</h2><section class="table"><table>')
+            body.append(
+                "<h2>"
+                + text("Причины сбоев", "Failure reasons")
+                + '</h2><section class="table"><table>'
+            )
             for row in report["errors"]:
                 body.append(
                     f"<tr><td><code>{escape(row['error_code'])}</code></td><td>{number(row['count'])}</td></tr>"
                 )
             body.append("</table></section>")
         body.append(
-            "<small>Сбои включают ошибки, отмены и частичные ответы. Входы и скачивания файлов не учитываются.</small>"
+            "<small>"
+            + text(
+                "Сбои включают ошибки, отмены и частичные ответы. Входы и скачивания файлов не учитываются.",
+                "Failures include errors, cancellations and partial results. The counts cover tool calls only.",
+            )
+            + "</small>"
         )
     else:
-        body.append("<section>За этот период инструменты ещё не вызывали.</section>")
-    return page("Статистика", "".join(body), script=CHART, lang="ru", style=STYLE)
+        body.append(
+            "<section>"
+            + text(
+                "За этот период инструменты ещё не вызывали.",
+                "There are no tool calls in this period.",
+            )
+            + "</section>"
+        )
+    return localized_page(
+        lang, "Статистика", "Statistics", "".join(body), script=CHART, style=STYLE
+    )

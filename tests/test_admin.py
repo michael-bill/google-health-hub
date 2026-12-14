@@ -6,7 +6,7 @@ import pytest
 from oauth_flow import ORIGIN, authorization_code, begin, exchange, google_redirect
 
 from health_mcp.admin import ADMIN_COOKIE
-from health_mcp.connection_pages import INVITE_COOKIE
+from health_mcp.connection_pages import INVITE_COOKIE, LANG_COOKIE
 from health_mcp.errors import HealthError
 from health_mcp.google import Counters
 
@@ -197,9 +197,9 @@ async def test_statistics_require_owner_and_only_show_tool_aggregates(oauth):
     assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
     assert result.text.count('role="img"') == 7
     assert "get_sleep" in result.text and "GOOGLE_PERMISSION_DENIED" in result.text
-    assert "300 мс" in result.text
-    assert "<small>Пользователи</small><b>1</b>" in result.text
-    assert "<small>Вызовы</small><b>2</b>" in result.text
+    assert '300<span lang="ru"> мс</span><span lang="en"> ms</span>' in result.text
+    assert '<span lang="en">Users</span></small><b>1</b>' in result.text
+    assert '<span lang="en">Calls</span></small><b>2</b>' in result.text
     for private in ("private-id", "other-id", "transport_auth", "download_export", "log_water"):
         assert private not in result.text
     assert "log_water" in (await client.get("/admin?view=stats&days=30")).text
@@ -217,3 +217,28 @@ async def test_empty_statistics(oauth):
     result = await client.get("/admin?view=stats")
     assert "ещё не вызывали" in result.text
     assert 'role="img"' not in result.text
+
+
+async def test_language_is_shared_across_home_and_admin(oauth):
+    client, _, _ = oauth
+    client.headers["Accept-Language"] = "ru-RU,en;q=0.8"
+    for path in ("/", "/admin"):
+        page = await client.get(path)
+        assert '<html lang="ru">' in page.text
+        assert 'data-lang="ru" aria-pressed="true"' in page.text
+        assert 'data-lang="en" aria-pressed="false"' in page.text
+    client.cookies.set(LANG_COOKIE, "en")
+    start = await client.post("/admin", headers=HEADERS, data={"action": "login"})
+    assert parse_qs(urlsplit(start.headers["location"]).query)["hl"] == ["en"]
+    await authorization_code(client)
+    await sign_in(client)
+    for path in ("/", "/admin", "/admin?view=stats"):
+        page = await client.get(path)
+        assert '<html lang="en">' in page.text
+        assert 'data-lang="en" aria-pressed="true"' in page.text
+    admin = await client.get("/admin")
+    assert 'placeholder="For example, Alex"' in admin.text
+    assert 'value="60" label="1 hour"' in admin.text
+    denied = await client.post("/admin", headers=HEADERS, data={"action": "create"})
+    assert denied.status_code == 403
+    assert "<title>Action unavailable</title>" in denied.text
