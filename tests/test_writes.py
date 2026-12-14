@@ -1,3 +1,4 @@
+import asyncio
 import json
 from contextlib import asynccontextmanager
 from urllib.parse import parse_qs, urlsplit
@@ -187,3 +188,127 @@ async def test_invalid_inputs_and_google_rejection(oauth):
         assert result.isError and "secret" not in str(result)
         del state["create"]
         assert (await call(mcp, "log_water", WATER))["status"] == "created"
+
+
+async def review(mcp, tool="log_water"):
+    name, args = EXAMPLES[tool]
+    entry = await call(mcp, tool, args)
+    target = {"data_type": name, "record_id": entry["record_id"]}
+    preview = await call(mcp, "preview_delete", target)
+    assert preview["status"] == "confirmation_required"
+    assert preview["record"]["name"].endswith(f"/{name}/dataPoints/abc123")
+    return {**target, "review_id": preview["review_id"], "confirmed": True}
+
+
+@pytest.mark.parametrize("tool", EXAMPLES)
+async def test_delete_reviewed_record_once_and_allow_correction(oauth, tool):
+    client, runtime, state = oauth
+    _, tokens = await connect(oauth)
+    name, args = EXAMPLES[tool]
+    async with session(client, tokens) as mcp:
+        tools = {t.name: t for t in (await mcp.list_tools()).tools}
+        assert tools["delete_record"].annotations.destructiveHint
+        assert tools["preview_delete"].annotations.readOnlyHint
+        params = await review(mcp, tool)
+        assert not state["deletes"]
+        with runtime.store.connect() as db:
+            assert params["review_id"] not in "\n".join(db.iterdump())
+        await call(mcp, "get_profile")
+        assert (await call(mcp, "get_profile"))["cache_hit"]
+        assert (await call(mcp, "delete_record", params))["status"] == "deleted"
+        assert not (await call(mcp, "get_profile"))["cache_hit"]
+        assert (await mcp.call_tool("delete_record", params)).isError
+        assert len(state["deletes"]) == 1
+        request = state["deletes"][0]
+        assert request.url.path == f"/v4/users/me/dataTypes/{name}/dataPoints:batchDelete"
+        assert json.loads(request.content) == {
+            "names": [f"users/me/dataTypes/{name}/dataPoints/abc123"]
+        }
+        assert (await call(mcp, tool, args))["status"] == "created"
+
+
+async def test_concurrent_deletion_spends_one_review(oauth):
+    client, _, state = oauth
+    _, tokens = await connect(oauth)
+    async with session(client, tokens) as mcp:
+        params = await review(mcp)
+        results = await asyncio.gather(*(mcp.call_tool("delete_record", params) for _ in range(2)))
+        assert sum(not result.isError for result in results) == 1
+        assert len(state["deletes"]) == 1
+
+
+async def test_delete_requires_same_record_session_and_explicit_confirmation(oauth):
+    client, runtime, state = oauth
+    _, tokens = await connect(oauth)
+    _, second = await connect(oauth)
+    _, readonly = await connect(oauth, mcp_scope="health:read")
+    _, limited = await connect(oauth, [WRITE_SCOPES["weight"]], refresh="limited-session")
+    state["scopes"] = SCOPES + GOOGLE_WRITES
+    target = {"record_id": "abc123", "data_type": "hydration-log"}
+    async with session(client, tokens) as mcp:
+        assert (await mcp.call_tool("preview_delete", target)).isError
+        params = await review(mcp)
+        for change in [
+            {"confirmed": False},
+            {"confirmed": "true"},
+            {"record_id": "../other"},
+            {"record_id": "unknown"},
+            {"data_type": "sleep"},
+            {"review_id": "x" * 32},
+        ]:
+            assert (await mcp.call_tool("delete_record", {**params, **change})).isError
+        state["record"] = {"hydrationLog": {"amountConsumed": {"milliliters": 450}}}
+        assert (await mcp.call_tool("delete_record", params)).isError
+        del state["record"]
+    for session_tokens in [second, readonly, limited]:
+        async with session(client, session_tokens) as mcp:
+            assert (await mcp.call_tool("delete_record", params)).isError
+    with runtime.store.connect() as db:
+        db.execute("UPDATE logged_records SET expires_at=0")
+    async with session(client, tokens) as mcp:
+        assert (await mcp.call_tool("delete_record", params)).isError
+    assert not state["deletes"]
+
+
+async def test_no_deleting_another_users_entry(oauth):
+    client, runtime, state = oauth
+    _, alice = await connect(oauth)
+    async with session(client, alice) as mcp:
+        params = await review(mcp)
+    runtime.store.add_user("bob", "bob-key")
+    state.update(account="bob-google", refresh="bob-refresh")
+    reg = await register(client, scope=WRITE)
+    _, code = await authorization_code(client, invite="bob-key", registration=reg)
+    bob = (await exchange(client, reg, code)).json()
+    async with session(client, bob) as mcp:
+        target = {"record_id": params["record_id"], "data_type": params["data_type"]}
+        assert (await mcp.call_tool("preview_delete", target)).isError
+        assert (await mcp.call_tool("delete_record", params)).isError
+    assert not state["deletes"]
+
+
+@pytest.mark.parametrize("failure", ["timeout", "wrong_id", "pending", "rejection"])
+async def test_delete_never_retries_or_claims_unconfirmed_success(oauth, failure):
+    client, _, state = oauth
+    _, tokens = await connect(oauth)
+
+    def delete(_):
+        if failure == "timeout":
+            raise httpx.ReadTimeout("secret")
+        if failure == "rejection":
+            return httpx.Response(403, json={"message": "secret"})
+        if failure == "wrong_id":
+            point = {"name": "users/me/dataTypes/hydration-log/dataPoints/other"}
+            return httpx.Response(200, json={"done": True, "response": {"dataPoints": [point]}})
+        return httpx.Response(200, json={"done": False})
+
+    state["delete"] = delete
+    async with session(client, tokens) as mcp:
+        params = await review(mcp)
+        for _ in range(2):
+            result = await mcp.call_tool("delete_record", params)
+            assert result.isError and "secret" not in str(result)
+        assert len(state["deletes"]) == 1
+        target = {"data_type": params["data_type"], "record_id": params["record_id"]}
+        result = await mcp.call_tool("preview_delete", target)
+        assert result.isError == (failure != "rejection")

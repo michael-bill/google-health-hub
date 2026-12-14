@@ -43,6 +43,19 @@ def challenge(verifier: str) -> str:
     return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
 
 
+def connection_error(code: str):
+    help_text = "Restart login from your MCP client."
+    if code in {"INVITATION_EXPIRED_OR_USED", "INVITATION_REQUIRED", "INVITATION_INVALID"}:
+        help_text = (
+            "Restart login from your MCP client. If you have connected before, use the same "
+            "Google account and leave the invitation key empty. New users need a valid invitation."
+        )
+    response = page("Connection not completed", f"<p>{code}</p><p>{help_text}</p>", 400)
+    if code == "INVITATION_EXPIRED_OR_USED":
+        response.delete_cookie(INVITE_COOKIE, secure=True, httponly=True)
+    return response
+
+
 class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken, AccessToken]):
     def __init__(self, settings, repository: OAuthStore, http):
         self.settings, self.repository, self.http = settings, repository, http
@@ -140,23 +153,24 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                     )
                 asks_write = WRITE in params.scopes
                 write_notice = (
-                    "<p><strong>This client also requests permission to add records.</strong> "
-                    "It can log weight, body fat, water, meals with nutrients, workouts and sleep. "
-                    "Google permissions also cover editing or deleting the app's own entries. "
-                    "This server only offers creation. Choose which categories to allow at Google.</p>"
+                    "<p><strong>Read and write access.</strong> This client can log weight, "
+                    "body fat, water, meals, workouts and sleep. It can also delete individual "
+                    "entries logged through this server. Choose which categories to allow at Google.</p>"
                     if asks_write
-                    else ""
+                    else "<p><strong>Read-only access.</strong> To log or delete entries, "
+                    "request <code>health:read health:write</code> in your MCP client and reconnect.</p>"
                 )
-                button = "Allow reading and logging" if asks_write else "Allow"
+                button = "Allow read and write access" if asks_write else "Allow read-only access"
+                invitation = self.repository.active_invitation(request.cookies.get(INVITE_COOKIE))
                 invite_field = (
-                    '<label><input style="width:auto" type="checkbox" name="use_link" value="yes" checked> '
-                    "Use invitation from this browser</label>"
-                    if INVITE_COOKIE in request.cookies
+                    '<label class="invite-option"><input type="checkbox" name="use_link" value="yes" checked>'
+                    "<span>Use this browser’s invitation for a new account</span></label>"
+                    if invitation
                     else ""
                 )
                 body = (
                     f"<p>Allow <strong>{html.escape(client.client_name or 'MCP client')}</strong> "
-                    "to read your Fitbit / Google Health data through this server?</p>"
+                    "to access your Fitbit / Google Health data through this server?</p>"
                     f"<p>The client callback is <code>{html.escape(str(params.redirect_uri))}</code>.</p>"
                     "<p>This grants access to activity, health measurements, sleep, profile, "
                     "settings, nutrition and workout routes. Google credentials are encrypted "
@@ -165,14 +179,20 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                     '<form method="post" action="/oauth/consent">'
                     f'<input type="hidden" name="request" value="{html.escape(request_id)}">'
                     f'<input type="hidden" name="csrf" value="{csrf}">'
+                    '<section class="sign-in"><strong>Already connected?</strong> '
+                    "Choose the same Google account. No invitation needed."
                     f"{invite_field}"
+                    "<details><summary>Enter an invitation key manually</summary>"
                     "<label>Invitation key (first connection only)"
                     '<input type="password" name="invite" autocomplete="off" maxlength="256"></label>'
-                    "<p>Already connected? Leave the invitation empty and choose the same Google account.</p>"
-                    f'<button type="submit">{button} and continue to Google</button></form>'
+                    "</details></section>"
+                    f'<button type="submit">{button}</button></form>'
+                    "<p>Continue to Google to choose your account and confirm permissions.</p>"
                     "<p>Close this page to cancel. Only continue if you initiated this connection.</p>"
                 )
                 response = page("Connect Google Health", body)
+                if INVITE_COOKIE in request.cookies and not invitation:
+                    response.delete_cookie(INVITE_COOKIE, secure=True, httponly=True)
                 response.set_cookie(
                     "__Host-health-consent",
                     csrf,
@@ -204,7 +224,9 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 if not uid:
                     raise HealthError("INVITATION_INVALID")
             elif form.get("use_link") == "yes":
-                uid = self.repository.invitation(request.cookies.get(INVITE_COOKIE, ""))
+                link = self.repository.active_invitation(request.cookies.get(INVITE_COOKIE))
+                if link:
+                    uid = "browser:" + link["id"]
             google_state, browser, verifier = (secrets.token_urlsafe(32) for _ in range(3))
             with self.store.connect() as db:
                 changed = db.execute(
@@ -225,11 +247,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             scopes = SCOPES + GOOGLE_WRITES if WRITE in params.scopes else SCOPES
             return self.google_redirect(scopes, google_state, browser, verifier)
         except HealthError as exc:
-            return page(
-                "Connection not completed",
-                f"<p>{exc.code}</p><p>Restart login from your MCP client.</p>",
-                400,
-            )
+            return connection_error(exc.code)
 
     def start_admin_login(self):
         self.repository.prune()
@@ -352,11 +370,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 headers=SECURE_HEADERS,
             )
         except HealthError as exc:
-            response = page(
-                "Connection not completed",
-                f"<p>{exc.code}</p><p>Restart login from your MCP client.</p>",
-                400,
-            )
+            response = connection_error(exc.code)
         except Exception:
             # Never expose Google's token response or credential-bearing exceptions.
             response = page(
@@ -502,7 +516,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             create_protected_resource_routes(
                 AnyHttpUrl(self.resource),
                 [AnyHttpUrl(self.origin)],
-                [READ],
+                MCP_SCOPES,
                 "Google Health MCP",
             )
         )

@@ -28,7 +28,10 @@ fieldset button{grid-column:1/-1}input,select{min-height:48px}h1,h2{line-height:
 h1{font-size:clamp(27px,6vw,36px);margin:12px 0}
 h2{font-size:21px;margin:32px 0 12px}
 .guide h2,.guide details:first-child{margin-top:0}
-.guide summary{font-weight:600;color:#126048}
+.guide summary,.sign-in summary{font-weight:600;color:#126048}
+.sign-in label{margin-top:12px}
+.invite-option{display:flex;align-items:flex-start;gap:10px;cursor:pointer}
+.invite-option input{flex:none;width:18px;height:18px;min-height:0;margin:3px 0 0;padding:0;accent-color:#126048}
 .guide textarea{display:block;font:inherit;line-height:1.45;resize:vertical;background:#f3f7f5}
 .guide button[data-copy="prompt"]{width:100%;margin:12px 0 8px}
 .guide input[readonly]{display:block}

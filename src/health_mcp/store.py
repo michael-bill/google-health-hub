@@ -11,6 +11,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from .errors import HealthError
 
@@ -42,6 +43,10 @@ class Store:
                 CREATE TABLE IF NOT EXISTS write_receipts (
                     owner TEXT NOT NULL, fingerprint TEXT NOT NULL, record_id TEXT,
                     created_at REAL NOT NULL, PRIMARY KEY(owner, fingerprint));
+                CREATE TABLE IF NOT EXISTS logged_records (
+                    owner TEXT NOT NULL, record_hash TEXT NOT NULL, fingerprint TEXT NOT NULL,
+                    confirmation_hash TEXT, expires_at REAL, deleting INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(owner, record_hash));
                 CREATE TABLE IF NOT EXISTS cursors (
                     id TEXT PRIMARY KEY, owner TEXT NOT NULL, credentials TEXT NOT NULL,
                     spec TEXT NOT NULL, expires_at REAL NOT NULL);
@@ -140,13 +145,78 @@ class Store:
                 raise HealthError("WRITE_UNCONFIRMED_CHECK_GOOGLE")
             return record_id
 
-    def finish_write(self, owner: str, fingerprint: str, record_id: str | None):
+    @staticmethod
+    def record_hash(name: str, record_id: str) -> str:
+        return digest(f"{name}/{record_id}")
+
+    def finish_write(self, owner: str, fingerprint: str, name: str, record_id: str | None):
         with self.connect() as db:
             db.execute("DELETE FROM cache WHERE owner=?", (owner,))
             db.execute(
                 "UPDATE write_receipts SET record_id=? WHERE owner=? AND fingerprint=?",
                 (record_id, owner, fingerprint),
             )
+            if record_id:
+                db.execute(
+                    "INSERT OR IGNORE INTO logged_records(owner,record_hash,fingerprint) VALUES(?,?,?)",
+                    (owner, self.record_hash(name, record_id), fingerprint),
+                )
+
+    def check_logged(self, owner: str, record_hash: str):
+        with self.connect() as db:
+            record = db.execute(
+                "SELECT deleting FROM logged_records WHERE owner=? AND record_hash=?",
+                (owner, record_hash),
+            ).fetchone()
+        if not record:
+            raise HealthError("RECORD_NOT_LOGGED_HERE")
+        if record["deleting"]:
+            raise HealthError("WRITE_UNCONFIRMED_CHECK_GOOGLE")
+
+    def prepare_delete(self, owner: str, record_hash: str, confirmation_hash: str, expires: float):
+        with self.connect() as db:
+            if not db.execute(
+                "UPDATE logged_records SET confirmation_hash=?,expires_at=? "
+                "WHERE owner=? AND record_hash=? AND deleting=0",
+                (confirmation_hash, expires, owner, record_hash),
+            ).rowcount:
+                raise HealthError("RECORD_NOT_LOGGED_HERE")
+
+    def reserve_delete(self, owner: str, record_hash: str, confirmation_hash: str):
+        # Only one request may spend this preview, including across worker processes.
+        with self.connect() as db:
+            if not db.execute(
+                "UPDATE logged_records SET deleting=1,confirmation_hash=NULL,expires_at=NULL "
+                "WHERE owner=? AND record_hash=? AND confirmation_hash=? AND expires_at>? AND deleting=0",
+                (owner, record_hash, confirmation_hash, time.time()),
+            ).rowcount:
+                raise HealthError("DELETE_REVIEW_REQUIRED")
+
+    def finish_delete(
+        self,
+        owner: str,
+        record_hash: str,
+        point_id: str,
+        outcome: Literal["deleted", "rejected", "unconfirmed"],
+    ):
+        with self.connect() as db:
+            db.execute("DELETE FROM cache WHERE owner=?", (owner,))
+            if outcome == "deleted":
+                row = db.execute(
+                    "DELETE FROM logged_records WHERE owner=? AND record_hash=? RETURNING fingerprint",
+                    (owner, record_hash),
+                ).fetchone()
+                if row:
+                    db.execute(
+                        "DELETE FROM write_receipts WHERE owner=? AND fingerprint=? AND record_id=?",
+                        (owner, row["fingerprint"], point_id),
+                    )
+            elif outcome == "rejected":
+                db.execute(
+                    "UPDATE logged_records SET deleting=0 WHERE owner=? AND record_hash=?",
+                    (owner, record_hash),
+                )
+            # A timeout may already have deleted the entry. Keep it locked.
 
     def release_write(self, owner: str, fingerprint: str):
         with self.connect() as db:

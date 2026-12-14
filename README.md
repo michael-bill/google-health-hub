@@ -25,7 +25,9 @@ In either flow, open the sign-in page in the browser you used for the invitation
 Check the client name and callback before continuing. Choose the
 Google account linked to Fitbit. If a different browser opens, use the fallback
 code on the invitation page in **Invitation key**. Never paste the link or code
-into an agent prompt. On subsequent sign-ins leave the invitation blank.
+into an agent prompt. For subsequent sign-ins, choose the same Google account.
+The browser invitation only applies to new accounts. Expired, revoked and
+used links are automatically cleared when the sign-in form opens.
 
 For example, add this entry to `mcpServers` in Cursor's `~/.cursor/mcp.json`
 (replace the example URL, preserve any other entries):
@@ -58,6 +60,11 @@ mode even when the current session cannot use them. A previously registered
 read-only client may need fresh dynamic registration. The legacy forwarded and
 stdio modes only read from Google.
 
+In ChatGPT, check the plugin's OAuth settings. For logging and deleting entries,
+set the default scopes to `health:read health:write` and reconnect. Verify that
+the consent page shows **Read and write access**. Each client needs its own
+consent. Check `get_data_status` in the client you intend to use.
+
 ## Logging
 
 Ask for a specific entry, for example “Log 350 ml of water at 13:15 today,
@@ -75,8 +82,7 @@ should be confirmed before logging. Check for existing workouts or sleep first.
 
 Use ISO timestamps with offsets, e.g. `2026-03-16T08:15:00+03:00`.
 Meals accept BREAKFAST, LUNCH, DINNER or SNACK. Water and meal events use
-one-second intervals. Tools create manual records only. No edit, delete, or
-general-purpose HTTP tool is provided.
+one-second intervals. Save the returned `data_type` and `record_id` for corrections.
 
 A confirmed write returns `created` and a Google record ID. Identical normalized
 requests by the same user within 24 hours return `already_created` or, for
@@ -84,6 +90,22 @@ unconfirmed operations, `WRITE_UNCONFIRMED_CHECK_GOOGLE`. Check the account
 before trying again. A different timestamp or payload is a different request.
 The server never automatically retries a create. Writes invalidate that user's
 response cache. Google may still take time to surface new data.
+
+### Correct an entry
+
+1. Call `preview_delete` with the exact `data_type` and `record_id` from a
+   successful `log_*` call. Show the user the current values and time.
+2. Wait for explicit confirmation. Call `delete_record` in the same client
+   with those two fields, the returned `review_id` and `confirmed=true`.
+   The review is single-use, expires in five minutes and covers one unchanged entry.
+3. Only after `deleted` should you log a replacement. If the result is
+   uncertain, check Google Health before taking further action.
+
+Only entries logged through this installation for the current account since
+deletion support was installed are eligible. Synced tracker records and
+previous exports are untouched. The client must ask the user to confirm
+the deletion. The server verifies the review and confirmation flag but cannot
+verify a conversation between an agent and its user.
 
 ## Owner dashboard
 

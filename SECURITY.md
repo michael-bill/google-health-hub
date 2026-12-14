@@ -35,10 +35,16 @@ registration capacity and in-process rate limiting.
   permission originally granted to that session, and matching scope on the
   current Google access token. Refresh can narrow permissions. OAuth sessions
   use an additional encrypted Google credential per write-enabled token family.
-- Only six typed create operations are exposed. A hash of the normalized entry,
+- Six typed create operations are exposed. A hash of the normalized entry,
   owner, receipt time and resulting record ID support duplicate prevention.
   No raw input is stored in this receipt. Distinct or delayed submissions can
   still produce duplicates. Review estimates and authorize tools individually.
+- A deletion requires a matching owner and a hash of the type and ID from a
+  confirmed creation. The server checks fresh Google data against a five-minute
+  review bound to the OAuth token family. It accepts a single record per request.
+  The client is responsible for obtaining the user's confirmation. Require
+  interactive approval for the destructive `delete_record` tool in trusted clients.
+  Disconnecting Google clears the local deletion history for that owner.
 - The optional admin session requires a fresh Google identity check against the
   configured bound user. It expires in one hour. MCP access alone cannot manage
   invitations. Invite secrets travel in the link fragment and a same-origin

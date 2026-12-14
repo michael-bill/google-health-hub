@@ -1,4 +1,4 @@
-"""Google OAuth, retryable reads and single-attempt creates."""
+"""Google OAuth, retryable reads and single-attempt writes."""
 
 import asyncio
 import hashlib
@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from .catalog import WRITE_SCOPES
+from .catalog import WRITE_SCOPES, record_id
 from .errors import HealthError
 
 
@@ -102,12 +102,16 @@ class GoogleClient:
                 return result
             raise HealthError("GOOGLE_TOKEN_ERROR")
 
-    async def create_point(self, access: Access, counters: Counters, name: str, body: dict) -> str:
-        """Return the confirmed record ID. Never retry a potentially accepted POST."""
+    async def _write(
+        self, access: Access, counters: Counters, name: str, body: dict, *, delete=False
+    ) -> dict:
+        """Only these two operations can mutate Google data. Never retry a submitted POST."""
         if name not in WRITE_SCOPES or WRITE_SCOPES[name] not in access.scopes:
             raise HealthError("GOOGLE_WRITE_SCOPE_REQUIRED")
         counters.google_requests += 1
         url = f"https://health.googleapis.com/v4/users/me/dataTypes/{name}/dataPoints"
+        if delete:
+            url += ":batchDelete"
         try:
             response = await self.http.post(
                 url, json=body, headers={"Authorization": "Bearer " + access.token}
@@ -133,7 +137,13 @@ class GoogleClient:
             raise HealthError("WRITE_UNCONFIRMED_CHECK_GOOGLE")
         if "error" in operation:
             raise HealthError("GOOGLE_WRITE_REJECTED")
-        point = operation.get("response")
+        result = operation.get("response")
+        if not isinstance(result, dict):
+            raise HealthError("WRITE_UNCONFIRMED_CHECK_GOOGLE")
+        return result
+
+    @staticmethod
+    def point_id(name: str, point: dict) -> str:
         resource = point.get("name") if isinstance(point, dict) else None
         if not isinstance(resource, str) or not re.fullmatch(
             rf"users/[a-zA-Z0-9-]{{1,63}}/dataTypes/{name}/dataPoints/[a-zA-Z0-9_-]{{1,256}}",
@@ -141,6 +151,27 @@ class GoogleClient:
         ):
             raise HealthError("WRITE_UNCONFIRMED_CHECK_GOOGLE")
         return resource.rsplit("/", 1)[1]
+
+    async def create_point(self, access: Access, counters: Counters, name: str, body: dict) -> str:
+        return self.point_id(name, await self._write(access, counters, name, body))
+
+    async def delete_point(self, access: Access, counters: Counters, name: str, point_id: str):
+        resource = f"users/me/dataTypes/{name}/dataPoints/{record_id(point_id)}"
+        result = await self._write(access, counters, name, {"names": [resource]}, delete=True)
+        # Google documents both a typed empty response and a list of deleted points.
+        if "dataPoints" in result:
+            points = result["dataPoints"]
+            if (
+                not isinstance(points, list)
+                or len(points) != 1
+                or self.point_id(name, points[0]) != point_id
+            ):
+                raise HealthError("WRITE_UNCONFIRMED_CHECK_GOOGLE")
+        elif result.get("@type") not in {
+            "type.googleapis.com/google.devicesandservices.health.v4.BatchDeleteDataPointsResponse",
+            "type.googleapis.com/google.devicesandservices.health.v4main.BatchDeleteDataPointsResponse",
+        }:
+            raise HealthError("WRITE_UNCONFIRMED_CHECK_GOOGLE")
 
     async def request(self, cred, counters, method, path, *, params=None, body=None, media=False):
         # Only this class constructs upstream URLs; callers cannot supply a host.

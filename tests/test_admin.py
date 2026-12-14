@@ -59,6 +59,7 @@ async def test_guest_login_and_disabling(oauth):
     assert token not in prompt and "/join" not in prompt
     assert client.cookies[INVITE_COOKIE] == token
     assert "HttpOnly" in joined.headers["set-cookie"]
+    assert 0 < int(re.search(r"Max-Age=(\d+)", joined.headers["set-cookie"])[1]) <= 900
     state.update(account="friend", refresh="guest-refresh")
     reg, rid, csrf = await begin(client)
     response = await client.post(
@@ -83,6 +84,61 @@ async def test_guest_login_and_disabling(oauth):
         await client.post("/admin", headers=HEADERS, data={**fields, "action": "logout"})
     ).status_code == 303
     assert ADMIN_COOKIE not in client.cookies
+
+
+@pytest.mark.parametrize("revoke", ["before_form", "before_submit", "during_google", "never"])
+async def test_remembered_invitation_cannot_block_reconnect(oauth, revoke):
+    client, runtime, _ = oauth
+    token, fields = await invite(oauth)
+    await client.post("/join", headers=HEADERS, data={"invite": token})
+
+    async def revoke_link():
+        response = await client.post("/admin", headers=HEADERS, data={**fields, "action": "revoke"})
+        assert response.status_code == 303
+
+    if revoke == "before_form":
+        await revoke_link()
+    registration, rid, _ = await begin(client)
+    form = await client.get("/oauth/consent", params={"request": rid})
+    assert ('name="use_link"' in form.text) == (revoke != "before_form")
+    assert (INVITE_COOKIE in client.cookies) == (revoke != "before_form")
+    assert token not in form.text
+    if revoke == "before_submit":
+        await revoke_link()
+    csrf = re.search('name="csrf" value="([^"]+)"', form.text)[1]
+    redirect = await client.post(
+        "/oauth/consent", headers=HEADERS, data={"csrf": csrf, "request": rid, "use_link": "yes"}
+    )
+    assert redirect.status_code == 303
+    if revoke == "during_google":
+        await revoke_link()
+    response = await callback(
+        client, parse_qs(urlsplit(redirect.headers["location"]).query)["state"][0]
+    )
+    assert INVITE_COOKIE not in client.cookies
+    code = parse_qs(urlsplit(response.headers["location"]).query)["code"][0]
+    tokens = (await exchange(client, registration, code)).json()
+    access = await runtime.oauth.load_access_token(tokens["access_token"])
+    assert access.subject == runtime.settings.admin_user_id
+    with runtime.store.connect() as db:
+        assert db.execute("SELECT member FROM invitations").fetchone()[0] is None
+
+
+async def test_stale_browser_invitation_cannot_register_new_account(oauth):
+    client, runtime, state = oauth
+    token, _ = await invite(oauth)
+    await client.post("/join", headers=HEADERS, data={"invite": token})
+    _, rid, csrf = await begin(client)
+    with runtime.store.connect() as db:
+        db.execute("UPDATE invitations SET expires_at=0")
+    state["account"] = "stranger"
+    redirect = await client.post(
+        "/oauth/consent", headers=HEADERS, data={"csrf": csrf, "request": rid, "use_link": "yes"}
+    )
+    result = await callback(
+        client, parse_qs(urlsplit(redirect.headers["location"]).query)["state"][0]
+    )
+    assert result.status_code == 400 and "INVITATION_REQUIRED" in result.text
 
 
 @pytest.mark.parametrize("reason", ["expire", "revoke", "already_used"])

@@ -16,6 +16,10 @@ Timestamp = Annotated[
 Amount = Annotated[float, Field(strict=True, ge=0, le=100000, allow_inf_nan=False)]
 ServingName = Annotated[str, Field(min_length=1, max_length=200)]
 Meal = Literal["BREAKFAST", "LUNCH", "DINNER", "SNACK"]
+LoggedType = Literal["weight", "body-fat", "hydration-log", "nutrition-log", "exercise", "sleep"]
+RecordId = Annotated[
+    str, Field(pattern=r"^[a-zA-Z0-9_-]{1,256}$", description="ID returned by log_*")
+]
 
 
 def timestamp(raw: str) -> datetime:
@@ -183,3 +187,38 @@ def register_writes(mcp: FastMCP, runtime) -> None:
         return await create(
             ctx, "log_sleep", "sleep", "sleep", lambda: {"interval": interval(start, end)}
         )
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
+    async def preview_delete(ctx: Context, data_type: LoggedType, record_id: RecordId) -> dict:
+        """Review one entry logged by this server for the current account. Show its values
+        and time to the user and ask for confirmation. Keep review_id for delete_record.
+        A new preview replaces the previous review and expires in five minutes.
+        """
+        return await runtime.invoke(
+            "preview_delete",
+            ctx,
+            lambda c: runtime.service.preview_delete(c, data_type, record_id),
+            write_type=data_type,
+        )
+
+    @mcp.tool(
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=True)
+    )
+    async def delete_record(
+        ctx: Context,
+        data_type: LoggedType,
+        record_id: RecordId,
+        review_id: Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{32}$")],
+        confirmed: Annotated[bool, Field(strict=True)],
+    ) -> dict:
+        """Permanently delete the single previewed Google Health entry. Only set confirmed
+        to true after the user explicitly confirms this exact preview. Never retry an
+        unconfirmed deletion. This does not remove any previously exported copies.
+        """
+
+        async def run(caller):
+            if not confirmed:
+                raise HealthError("DELETE_CONFIRMATION_REQUIRED")
+            return await runtime.service.delete(caller, data_type, record_id, review_id)
+
+        return await runtime.invoke("delete_record", ctx, run, write_type=data_type)

@@ -53,7 +53,7 @@ class Runtime:
             family = request.scope.get("write_family")
             if family:
                 creds, scopes = self.oauth.repository.writer(uid, family)
-                return Caller(uid, creds, Counters(), scopes)
+                return Caller(uid, creds, Counters(), scopes, family)
             return Caller(uid, self.oauth.repository.credentials(uid), Counters())
         headers = request.headers
         # A remote caller NEVER inherits the owner's refresh token.
@@ -128,6 +128,7 @@ def make_server(runtime: Runtime) -> FastMCP:
         instructions=(
             "For live permissions call get_data_status. For supported queries call list_data_types. "
             "Only call log_* for explicit requests to add entries. Confirm estimated values first. "
+            "Before deletion, show preview_delete results and wait for explicit user confirmation. "
             "Check timestamps and units. Do not retry unconfirmed writes or claim success. "
             "Ranges are start-inclusive, end-exclusive. Date-only bounds use recorded civil time. "
             "Follow next_cursor until complete; partial or empty data is not a zero measurement. "
@@ -379,7 +380,7 @@ class AuthenticatedApp:
                 401,
                 headers={
                     "WWW-Authenticate": (
-                        f'Bearer resource_metadata="{oauth.origin}/.well-known/oauth-protected-resource/mcp", scope="health:read"'
+                        f'Bearer resource_metadata="{oauth.origin}/.well-known/oauth-protected-resource/mcp"'
                         if oauth
                         else "Bearer"
                     )

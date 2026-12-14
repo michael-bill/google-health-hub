@@ -84,7 +84,8 @@ def connection_guide(endpoint: str, token: str) -> str:
         "<p>Откройте страницу входа в этом же браузере. Оставьте <strong>Invitation key</strong> "
         "пустым, выберите Google-аккаунт с Fitbit и подтвердите доступ. Затем вернитесь в чат.</p>"
         "<details><summary>Вход открылся в другом браузере?</summary>"
-        "<p>Вставьте код в поле <strong>Invitation key</strong> на странице Google Health MCP. "
+        "<p>Раскройте <strong>Enter an invitation key manually</strong> на странице Google Health MCP "
+        "и вставьте код в поле <strong>Invitation key</strong>. "
         "Не отправляйте код агенту.</p>"
         + copy_field("Одноразовый код", token, "code")
         + "</details></section>"
@@ -303,9 +304,8 @@ class Admin:
         token = str((await request.form()).get("invite", ""))
         if not re.fullmatch(r"gh_[a-zA-Z0-9_-]{43}", token):
             return self.invalid()
-        try:
-            self.repository.invitation(token)
-        except HealthError:
+        invitation = self.repository.active_invitation(token)
+        if not invitation:
             return self.invalid()
         response = page(
             "Подключите Google Health",
@@ -314,7 +314,12 @@ class Admin:
             lang="ru",
         )
         response.set_cookie(
-            INVITE_COOKIE, token, secure=True, httponly=True, samesite="lax", max_age=86400
+            INVITE_COOKIE,
+            token,
+            secure=True,
+            httponly=True,
+            samesite="lax",
+            max_age=max(0, int(invitation["expires_at"] - time.time())),
         )
         return response
 

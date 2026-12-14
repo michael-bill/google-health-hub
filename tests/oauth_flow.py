@@ -33,6 +33,7 @@ async def oauth(settings, store, caller, tmp_path):
     state = {"account": "alice-google", "scopes": SCOPES, "refresh": "private-google-refresh"}
 
     state["writes"] = []
+    state["deletes"] = []
 
     def upstream(request):
         if request.url.host == "oauth2.googleapis.com":
@@ -47,6 +48,24 @@ async def oauth(settings, store, caller, tmp_path):
             )
         if request.url.path.endswith("/identity"):
             return httpx.Response(200, json={"healthUserId": state["account"]})
+        if request.method == "POST" and request.url.path.endswith("/dataPoints:batchDelete"):
+            state["deletes"].append(request)
+            if "delete" in state:
+                return state["delete"](request)
+            return httpx.Response(
+                200,
+                json={
+                    "done": True,
+                    "response": {
+                        "@type": "type.googleapis.com/google.devicesandservices.health.v4.BatchDeleteDataPointsResponse"
+                    },
+                },
+            )
+        if request.method == "GET" and "/dataPoints/" in request.url.path:
+            return httpx.Response(
+                200,
+                json={"name": request.url.path.removeprefix("/v4/"), **state.get("record", {})},
+            )
         if request.method == "POST" and request.url.path.endswith("/dataPoints"):
             state["writes"].append(request)
             if "create" in state:
@@ -120,7 +139,7 @@ async def begin(client, registration=None):
     consent = await client.get(response.headers["location"])
     assert consent.status_code == 200
     assert consent.headers["referrer-policy"] == "same-origin"
-    assert ("Allow reading and logging" in consent.text) == (
+    assert ("Allow read and write access" in consent.text) == (
         "health:write" in registration["scope"]
     )
     csrf = re.search(r'name="csrf" value="([^"]+)"', consent.text)[1]

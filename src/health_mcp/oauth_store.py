@@ -2,6 +2,7 @@
 
 import json
 import secrets
+import sqlite3
 import time
 import uuid
 
@@ -128,6 +129,11 @@ class OAuthStore:
         owner = db.execute(
             "SELECT id FROM users WHERE account_hash=? AND enabled=1", (account_hash,)
         ).fetchone()
+        # A link remembered by the browser is only for first-time sign-in.
+        if invite_owner and invite_owner.startswith("browser:"):
+            if owner:
+                return owner["id"]
+            return self.accept_invitation(db, invite_owner.removeprefix("browser:"))
         if invite_owner and invite_owner.startswith("invite:"):
             if owner:
                 raise HealthError("ACCOUNT_ALREADY_LINKED_LEAVE_INVITATION_EMPTY")
@@ -163,13 +169,18 @@ class OAuthStore:
         )
         return uid
 
-    def invitation(self, token: str) -> str:
+    def active_invitation(self, token: str | None) -> sqlite3.Row | None:
+        if not token:
+            return None
         with self.store.connect() as db:
-            row = db.execute(
-                "SELECT id FROM invitations WHERE token_hash=? AND expires_at>? "
+            return db.execute(
+                "SELECT id,expires_at FROM invitations WHERE token_hash=? AND expires_at>? "
                 "AND revoked_at IS NULL AND member IS NULL",
                 (digest(token), time.time()),
             ).fetchone()
+
+    def invitation(self, token: str) -> str:
+        row = self.active_invitation(token)
         if not row:
             raise HealthError("INVITATION_EXPIRED_OR_USED")
         return "invite:" + row["id"]
@@ -212,6 +223,7 @@ class OAuthStore:
         db.execute("DELETE FROM google_write_grants WHERE owner=?", (uid,))
         db.execute("DELETE FROM oauth_codes WHERE json_extract(payload, '$.subject')=?", (uid,))
         db.execute("DELETE FROM google_connections WHERE owner=?", (uid,))
+        db.execute("DELETE FROM logged_records WHERE owner=?", (uid,))
         db.execute("DELETE FROM admin_sessions WHERE owner=?", (uid,))
 
     def revoke_user(self, uid: str):

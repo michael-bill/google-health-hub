@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import secrets
 import time
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -16,7 +17,7 @@ from .catalog import (
     validate_range,
 )
 from .errors import HealthError
-from .google import Counters, Credentials, GoogleClient
+from .google import Access, Counters, Credentials, GoogleClient
 from .store import Store, digest
 
 
@@ -26,6 +27,7 @@ class Caller:
     credentials: Credentials
     counters: Counters
     write_scopes: frozenset[str] = frozenset()
+    write_family: str | None = None
 
 
 class HealthService:
@@ -35,13 +37,17 @@ class HealthService:
         self.semaphore = asyncio.Semaphore(8)
         self.cache_versions: dict[str, int] = {}
 
-    async def create(self, caller: Caller, name: str, point: dict) -> dict:
+    async def write_access(self, caller: Caller, name: str) -> Access:
         scope = WRITE_SCOPES[name]
         if scope not in caller.write_scopes:
             raise HealthError("WRITE_PERMISSION_REQUIRED_RECONNECT_WITH_HEALTH_WRITE")
         access = await self.google.access(caller.credentials, caller.counters)
         if scope not in access.scopes:
             raise HealthError("GOOGLE_WRITE_SCOPE_REQUIRED")
+        return access
+
+    async def create(self, caller: Caller, name: str, point: dict) -> dict:
+        access = await self.write_access(caller, name)
         owner = caller.user_id
         fingerprint = digest(json.dumps([owner, name, point], sort_keys=True))
         async with self.semaphore:
@@ -58,9 +64,62 @@ class HealthService:
             finally:
                 # In-flight reads must not repopulate the cache with pre-write results.
                 self.cache_versions[owner] = self.cache_versions.get(owner, 0) + 1
-                self.store.finish_write(owner, fingerprint, result)
+                self.store.finish_write(owner, fingerprint, name, result)
         caller.counters.records += 1
         return {"status": "created", "data_type": name, "record_id": result}
+
+    async def deletion_target(self, caller: Caller, name: str, point_id: str) -> tuple[str, dict]:
+        key = self.store.record_hash(name, record_id(point_id))
+        self.store.check_logged(caller.user_id, key)
+        point, _, _ = await self.upstream(
+            caller, "GET", f"users/me/dataTypes/{name}/dataPoints/{point_id}", cache=False
+        )
+        if self.google.point_id(name, point) != point_id:
+            raise HealthError("GOOGLE_RESPONSE_INVALID")
+        return key, point
+
+    @staticmethod
+    def confirmation_hash(caller: Caller, point: dict, confirmation: str) -> str:
+        # A different session or a changed record requires a new review.
+        return digest(json.dumps([caller.write_family, point, confirmation], sort_keys=True))
+
+    async def preview_delete(self, caller: Caller, name: str, point_id: str) -> dict:
+        await self.write_access(caller, name)
+        key, point = await self.deletion_target(caller, name, point_id)
+        confirmation = secrets.token_urlsafe(24)
+        expires = time.time() + 300
+        self.store.prepare_delete(
+            caller.user_id, key, self.confirmation_hash(caller, point, confirmation), expires
+        )
+        return {
+            "status": "confirmation_required",
+            "data_type": name,
+            "record_id": point_id,
+            "record": point,
+            "review_id": confirmation,
+            "expires_at": self.iso(expires),
+            "next_step": "Show this entry to the user and wait for explicit confirmation before deleting.",
+        }
+
+    async def delete(self, caller: Caller, name: str, point_id: str, review_id: str) -> dict:
+        owner = caller.user_id
+        access = await self.write_access(caller, name)
+        key, point = await self.deletion_target(caller, name, point_id)
+        async with self.semaphore:
+            self.store.reserve_delete(owner, key, self.confirmation_hash(caller, point, review_id))
+            outcome = "unconfirmed"
+            try:
+                await self.google.delete_point(access, caller.counters, name, point_id)
+                outcome = "deleted"
+            except HealthError as exc:
+                if exc.code != "WRITE_UNCONFIRMED_CHECK_GOOGLE":
+                    outcome = "rejected"
+                raise
+            finally:
+                self.cache_versions[owner] = self.cache_versions.get(owner, 0) + 1
+                self.store.finish_delete(owner, key, point_id, outcome)
+        caller.counters.records += 1
+        return {"status": "deleted", "data_type": name, "record_id": point_id}
 
     async def upstream(
         self, caller, method, path, *, params=None, body=None, media=False, cache=True
