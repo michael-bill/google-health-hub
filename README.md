@@ -287,9 +287,10 @@ Tool names themselves reveal the requested category, so restrict log access.
 SDK schema validation failures before handler execution are not handler calls;
 transport authentication failures have separate events.
 
-Cache validity defaults to five minutes. Expired cache/cursors and usage older
-than 90 days are pruned on startup or `prune`; the systemd deployment includes a
-daily timer. Expired OAuth transactions and grants are pruned as well.
+The response cache uses the same 30-second default for current and historical
+data (`CACHE_TTL_SECONDS`). Startup and `prune` remove expired cache entries,
+cursors, OAuth transactions and grants, plus usage events older than 90 days.
+The systemd deployment includes a daily timer.
 TTL invalidates cached results but does not guarantee secure disk erasure.
 
 ## Development

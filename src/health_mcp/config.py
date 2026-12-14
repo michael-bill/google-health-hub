@@ -18,7 +18,7 @@ class Settings:
     refresh_token: str = field(default="", repr=False)
     host: str = "127.0.0.1"
     port: int = 8767
-    cache_seconds: int = 300
+    cache_seconds: int = 30
     auth_mode: str = "forwarded"
     public_url: str = ""
     admin_user_id: str = ""
@@ -70,7 +70,7 @@ class Settings:
             refresh_token=os.getenv("GOOGLE_REFRESH_TOKEN", ""),
             host=os.getenv("MCP_HOST", "127.0.0.1"),
             port=int(os.getenv("MCP_PORT", "8767")),
-            cache_seconds=int(os.getenv("CACHE_TTL_SECONDS", "300")),
+            cache_seconds=int(os.getenv("CACHE_TTL_SECONDS", cls.cache_seconds)),
             auth_mode=mode,
             public_url=public_url,
             admin_user_id=os.getenv("HEALTH_ADMIN_USER_ID", "").strip(),

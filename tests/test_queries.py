@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 from health_mcp.catalog import CATALOG, build_filter
+from health_mcp.config import Settings
 from health_mcp.errors import HealthError
 from health_mcp.google import Counters, Credentials
 from health_mcp.service import Caller
@@ -110,6 +111,19 @@ async def test_cursor_and_cache_are_bound_to_user_and_credentials(service, calle
     )
     with pytest.raises(HealthError, match="CURSOR_INVALID"):
         await service.next_page(changed, first["next_cursor"])
+
+
+async def test_response_cache_expires_after_30_seconds(service, caller, monkeypatch, tmp_path):
+    monkeypatch.delenv("CACHE_TTL_SECONDS", raising=False)
+    assert Settings.load(tmp_path / "empty.env").cache_seconds == 30
+
+    now = 1_800_000_000
+    monkeypatch.setattr("time.time", lambda: now)
+    assert not (await service.query(caller, name="steps"))["cache_hit"]
+    now += 29
+    assert (await service.query(caller, name="steps"))["cache_hit"]
+    now += 1
+    assert not (await service.query(caller, name="steps"))["cache_hit"]
 
 
 async def test_rollup_splits_range_and_follows_pages(service, caller, fake):
