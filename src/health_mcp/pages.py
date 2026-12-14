@@ -16,35 +16,92 @@ SECURE_HEADERS = {
 }
 
 STYLE = """
-*{box-sizing:border-box}
-html[lang=ru] [lang=en],html[lang=en] [lang=ru]{display:none}
-body{font:16px/1.5 system-ui,sans-serif;color:#173b33;background:#f3f7f5;margin:0}
-main{width:min(100% - 32px,690px);margin:clamp(20px,7vh,80px) auto}
-header,article,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-header{color:#196451;font-weight:650;font-size:15px;margin-bottom:22px}
-header span:first-letter{color:#12885e}
-section,article,fieldset{background:white;border:1px solid #d6e5dd;border-radius:16px;padding:20px;margin:14px 0}
-fieldset{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:end}
-fieldset button{grid-column:1/-1}input,select{min-height:48px}h1,h2{line-height:1.15;letter-spacing:-.03em}
-h1{font-size:clamp(27px,6vw,36px);margin:12px 0}
-h2{font-size:21px;margin:32px 0 12px}
-.guide h2,.guide details:first-child{margin-top:0}
-.guide summary{font-weight:600;color:#126048}
-.invite-option{display:flex;align-items:flex-start;gap:10px;cursor:pointer}
-.guide textarea{display:block;font:inherit;line-height:1.45;resize:vertical;background:#f3f7f5}
-.guide button[data-copy="prompt"]{width:100%;margin:12px 0 8px}
-.guide input[readonly]{display:block}
-p{margin:12px 0}small,.muted{color:#526b65}small{display:block;font-size:14px}
-label{font-weight:550;display:block}input,button,select,textarea{font:inherit;padding:11px 14px;border:1px solid #b8cdc5;border-radius:10px}
-summary{cursor:pointer}details{margin-top:16px}input[readonly]{margin-bottom:8px}input,textarea,select{min-width:0;width:100%;margin-top:5px;background:white;color:#173b33}
-textarea,input[readonly],code{overflow-wrap:anywhere;font:14px/1.5 ui-monospace,monospace}
-button{color:white;background:#126048;font-weight:600;cursor:pointer;border-color:transparent}
-button:hover{background:#0b4535}button:disabled{opacity:.5;cursor:default}
-button.secondary{color:#1f5548;background:transparent;border-color:#acc6bb;font-size:14px;padding:7px 12px}
-button.danger{color:#a63628}strong{overflow-wrap:anywhere}article div{flex:1;min-width:135px}
-.ok{background:#e2f5e9;border-color:#add8bd}a{color:#09523d}
-@media(max-width:560px){fieldset{grid-template-columns:1fr}section,fieldset,article{padding:15px}
-.guide textarea{min-height:14em}}
+:root {
+    color-scheme: light;
+    --background: #f7f8fb;
+    --surface: #fff;
+    --surface-muted: #f0f2f7;
+    --ink: #242832;
+    --muted: #555d6b;
+    --border: #e0e3ec;
+    --accent: #00675f;
+    --accent-hover: #00524c;
+    --focus: #435eb2;
+    --blue-soft: #e7efff;
+    --lavender-soft: #f0eafe;
+    --peach-soft: #ffede5;
+    --card-radius: 24px;
+}
+* { box-sizing: border-box }
+html[lang=ru] [lang=en], html[lang=en] [lang=ru] { display: none }
+body {
+    margin: 0;
+    background: var(--background);
+    color: var(--ink);
+    font: 16px/1.5 system-ui, sans-serif;
+}
+main { width: min(100% - 32px, var(--page-width, 690px)); margin: clamp(20px, 5vh, 60px) auto 36px }
+header, article, .line { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap }
+header { margin-bottom: 28px }
+section, article, fieldset {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--card-radius);
+    padding: 20px 24px;
+    margin: 14px 0;
+}
+fieldset { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: end }
+fieldset button { grid-column: 1 / -1 }
+input, select { min-height: 48px }
+h1, h2 { line-height: 1.15; letter-spacing: -.03em }
+h1 { font-size: clamp(28px, 6vw, 36px); font-weight: 580; margin: 12px 0 }
+h2 { font-size: 21px; margin: 32px 0 12px }
+p { margin: 12px 0 }
+small, .muted { color: var(--muted) }
+small { display: block; font-size: 14px }
+label { font-weight: 550; display: block }
+input, button, select, textarea { font: inherit; padding: 11px 14px; border: 1px solid var(--border); border-radius: 12px }
+summary { cursor: pointer }
+details { margin-top: 16px }
+input[readonly] { margin-bottom: 8px }
+input, textarea, select {
+    min-width: 0;
+    width: 100%;
+    margin-top: 5px;
+    background: var(--surface);
+    color: var(--ink);
+}
+textarea, input[readonly], code { overflow-wrap: anywhere; font: 14px/1.5 ui-monospace, monospace }
+button {
+    color: #fff;
+    background: var(--accent);
+    font-weight: 600;
+    cursor: pointer;
+    border-color: transparent;
+    border-radius: 40px;
+}
+button:hover { background: var(--accent-hover) }
+button:disabled { opacity: .5; cursor: default }
+button.secondary { color: var(--ink); background: transparent; border-color: var(--border); font-size: 14px; padding: 7px 12px }
+button.secondary:hover { background: var(--surface-muted) }
+button.danger { color: #9c3938 }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px }
+strong { overflow-wrap: anywhere }
+article div { flex: 1; min-width: 135px }
+.ok { background: var(--blue-soft) }
+a { color: #355694 }
+.guide h2, .guide details:first-child { margin-top: 0 }
+.guide summary { font-weight: 600 }
+.guide textarea { display: block; font: inherit; resize: vertical; background: var(--surface-muted) }
+.guide button[data-copy="prompt"] { width: 100%; margin: 12px 0 8px }
+.guide input[readonly] { display: block }
+.invite-option { display: flex; align-items: flex-start; gap: 10px; cursor: pointer }
+@media (max-width: 560px) {
+    header { margin-bottom: 22px }
+    section, fieldset, article { padding: 16px }
+    fieldset { grid-template-columns: 1fr }
+    .guide textarea { min-height: 14em }
+}
 """
 
 
