@@ -63,9 +63,13 @@ async def test_stdio_client_discovers_tools(settings, store, tmp_path):
     )
     async with stdio_client(parameters) as (read, write):
         async with ClientSession(read, write) as session:
-            await session.initialize()
+            server = await session.initialize()
+            assert "get_health_summary" in server.instructions
+            assert "nutrition" in server.instructions.lower()
             tools = await session.list_tools()
             assert len(tools.tools) == 14
+            summary = next(tool for tool in tools.tools if tool.name == "get_health_summary")
+            assert "nutrition-log" in summary.description
             result = await session.call_tool("list_data_types", {})
             assert not result.isError
             payload = result.structuredContent or json.loads(result.content[0].text)

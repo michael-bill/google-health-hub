@@ -22,6 +22,25 @@ from .errors import HealthError
 from .google import Access, Counters, Credentials, GoogleClient
 from .store import Store, digest
 
+SUMMARY_MODES = {
+    "nutrition-log": "dailyRollup",
+    "hydration-log": "dailyRollup",
+    "total-calories": "dailyRollup",
+    "active-energy-burned": "dailyRollup",
+    "steps": "dailyRollup",
+    "distance": "dailyRollup",
+    "active-zone-minutes": "dailyRollup",
+    "weight": "reconcile",
+    "body-fat": "reconcile",
+    "daily-resting-heart-rate": "reconcile",
+    "daily-heart-rate-variability": "reconcile",
+    "daily-oxygen-saturation": "reconcile",
+    "daily-respiratory-rate": "reconcile",
+    "daily-sleep-temperature-derivations": "reconcile",
+    "sleep": "reconcile",
+    "exercise": "reconcile",
+}
+
 
 @dataclass(repr=False)
 class Caller:
@@ -353,36 +372,33 @@ class HealthService:
 
     async def summary(self, caller: Caller, start: str, end: str) -> dict:
         validate_range(start, end)
-        result = {
-            "range": {"start_inclusive": start, "end_exclusive": end},
-            "metrics": {},
-        }
-        for name in (
-            "sleep",
-            "steps",
-            "daily-resting-heart-rate",
-            "daily-heart-rate-variability",
-            "daily-oxygen-saturation",
-            "daily-respiratory-rate",
-            "exercise",
-        ):
+
+        async def read_metric(name: str, mode: str) -> dict:
             try:
-                result["metrics"][name] = await self.query(
-                    caller,
-                    name=name,
-                    start=start,
-                    end=end,
-                    mode="dailyRollup" if name == "steps" else "auto",
-                    page_size=25,
+                return await self.query(
+                    caller, name=name, start=start, end=end, mode=mode, page_size=25
                 )
             except HealthError as e:
-                result["metrics"][name] = {"error": e.as_dict(), "complete": False}
-        result["complete"] = all(v.get("complete", False) for v in result["metrics"].values())
-        result["notes"] = [
-            "Per-metric continuation cursors retrieve remaining records. No medical reference ranges are inferred.",
-            "An empty series means no returned records, not a healthy or zero measurement.",
-        ]
-        return result
+                return {"error": e.as_dict(), "complete": False}
+
+        async with asyncio.TaskGroup() as group:
+            tasks = {
+                name: group.create_task(read_metric(name, mode))
+                for name, mode in SUMMARY_MODES.items()
+            }
+        metrics = {name: task.result() for name, task in tasks.items()}
+        return {
+            "range": {"start_inclusive": start, "end_exclusive": end},
+            "metrics": metrics,
+            "complete": all(metric["complete"] for metric in metrics.values()),
+            "notes": [
+                "Nutrition and hydration are daily totals of logged entries. For meal names "
+                "and times, use query_data with data_type='nutrition-log' and mode='reconcile'.",
+                "Per-metric continuation cursors retrieve remaining records. "
+                "No medical reference ranges are inferred.",
+                "An empty series means no records were returned. Do not infer a healthy or zero measurement.",
+            ],
+        }
 
     async def export(
         self,

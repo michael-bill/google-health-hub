@@ -219,10 +219,18 @@ or print that input in an agent-visible terminal.
 | `next_page` | Continue a query using its opaque cursor |
 | `get_record` | Fetch one complete record where supported |
 | `get_sleep`, `get_workouts` | Convenient specialized queries |
-| `get_health_summary` | Bounded overview with per-metric continuation cursors |
+| `get_health_summary` | Daily overview with logged nutrition, hydration, activity, body measurements, sleep and recovery |
 | `export_data` | Start/resume a private JSONL export |
 | `export_workout_route` | Explicit TCX export, potentially containing GPS |
 | `read_export` | Read a private export in bounded text chunks |
+
+Start with `get_health_summary` for a general overview. It returns daily totals
+for logged calories, macronutrients, water, total and active calories burned,
+steps, distance and active zone minutes. It also includes weight, body fat,
+resting heart rate, HRV, SpO₂, respiratory rate, sleep temperature, sleep
+sessions and workouts. Check each metric for errors and continuation cursors.
+For meal names and times, use `query_data` with `data_type="nutrition-log"`
+and `mode="reconcile"` over the same dates.
 
 Ranges are **start-inclusive, end-exclusive**. Date-only inputs use recorded civil
 time. Sleep is selected by END time. Daily metrics require dates; physical rollups

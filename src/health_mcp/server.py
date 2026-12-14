@@ -128,13 +128,15 @@ def make_server(runtime: Runtime) -> FastMCP:
     mcp = FastMCP(
         "google-health",
         instructions=(
-            "For live permissions call get_data_status. Check deletable_data_types before deletion. "
-            "For supported queries call list_data_types. "
-            "Only call log_* for explicit requests to add entries. Confirm estimated values first. "
+            "For general or daily overviews use get_health_summary. Cover all available categories, "
+            "including logged nutrition (kcal and macros) and hydration. "
+            "Check get_data_status for permissions and deletable_data_types. "
+            "Only call log_* on explicit request. Confirm estimates first. "
             "Before deletion, show preview_delete results and wait for explicit user confirmation. "
-            "Check timestamps and units. Do not retry unconfirmed writes or claim success. "
+            "Never retry unconfirmed writes or claim success. Check timestamps and units. "
+            "Missing or partial data does not mean zero. Follow next_cursor until complete. "
+            "For supported queries call list_data_types. "
             "Ranges are start-inclusive, end-exclusive. Date-only bounds use recorded civil time. "
-            "Follow next_cursor until complete; partial or empty data is not a zero measurement. "
             "Never request credentials as tool arguments. Results contain personal health data."
         ),
         host=s.host,
@@ -284,9 +286,13 @@ def make_server(runtime: Runtime) -> FastMCP:
 
     @mcp.tool(annotations=ro)
     async def get_health_summary(ctx: Context, start: str, end: str) -> dict:
-        """Get sleep, daily steps, resting HR, HRV, SpO2, respiratory rate and workouts for civil dates.
-        This overview is bounded: follow per-metric cursors when complete=false. Errors and missing data
-        are explicit. No clinical diagnosis or reference ranges are calculated.
+        """Start here for general health or daily overviews. Use civil dates, end exclusive.
+        Include logged nutrition (calories and macros), hydration, total and active calories burned,
+        steps, distance, active zone minutes, weight, body fat, resting HR, HRV, SpO2, respiratory
+        rate, sleep temperature, sleep and workouts when available. For individual meals use
+        query_data with data_type="nutrition-log" and mode="reconcile".
+        Follow each metric's next_cursor. Missing records and errors do not imply zero.
+        No clinical diagnosis or reference ranges are calculated.
         """
         return await runtime.invoke(
             "get_health_summary", ctx, lambda c: runtime.service.summary(c, start, end)

@@ -231,11 +231,58 @@ async def test_export_read_handles_utf8_and_rejects_other_users(service, caller,
         service.read_export(other, export_id)
 
 
-async def test_partial_summary_keeps_successful_metrics(service, caller, fake):
+async def test_summary_includes_daily_totals_and_individual_measurements(service, caller, fake):
+    nutrition = {
+        "energy": {"kcalSum": 450},
+        "nutrients": [{"nutrient": "PROTEIN", "quantity": {"gramsSum": 25}}],
+    }
+
+    def handler(request):
+        if request.url.path.endswith("/nutrition-log/dataPoints:dailyRollUp"):
+            return httpx.Response(200, json={"rollupDataPoints": [{"nutritionLog": nutrition}]})
+        if request.url.path.endswith("/weight/dataPoints:reconcile"):
+            return httpx.Response(200, json={"dataPoints": [{"weight": {"weightGrams": 72000}}]})
+        return httpx.Response(200, json={})
+
+    fake.handler = handler
+    result = await service.summary(caller, "2026-01-01", "2026-01-02")
+    assert result["complete"]
+    metrics = result["metrics"]
+    assert metrics["nutrition-log"]["data"] == [{"nutritionLog": nutrition}]
+    assert metrics["hydration-log"]["data"] == []
+    assert metrics["weight"]["data"] == [{"weight": {"weightGrams": 72000}}]
+    for name in (
+        "steps",
+        "distance",
+        "active-zone-minutes",
+        "active-energy-burned",
+        "total-calories",
+        "nutrition-log",
+        "hydration-log",
+    ):
+        assert metrics[name]["operation"] == "dailyRollup"
+    assert metrics["body-fat"]["operation"] == "reconcile"
+    assert metrics["daily-sleep-temperature-derivations"]["operation"] == "reconcile"
+
+
+async def test_summary_preserves_nutrition_continuation(service, caller, fake):
+    fake.handler = lambda request: httpx.Response(200, json={})
+    result = await service.summary(caller, "2026-01-01", "2026-01-27")
+    assert not result["complete"]
+    nutrition = result["metrics"]["nutrition-log"]
+    assert not nutrition["complete"]
+    last = await service.next_page(caller, nutrition["next_cursor"])
+    assert last["complete"] and last["data_type"] == "nutrition-log"
+    assert json.loads(fake.requests[-1].content)["range"]["start"]["date"]["day"] == 26
+
+
+@pytest.mark.parametrize("denied", ["sleep", "nutrition-log"])
+async def test_partial_summary_keeps_successful_metrics(service, caller, fake, denied):
     fake.handler = lambda request: httpx.Response(
-        403 if "sleep" in request.url.path else 200, json={}
+        403 if f"/{denied}/" in request.url.path else 200, json={}
     )
     result = await service.summary(caller, "2026-01-01", "2026-01-02")
     assert not result["complete"]
-    assert result["metrics"]["sleep"]["error"]["code"] == "GOOGLE_PERMISSION_DENIED"
+    assert result["metrics"][denied]["error"]["code"] == "GOOGLE_PERMISSION_DENIED"
     assert result["metrics"]["steps"]["complete"]
+    assert result["metrics"]["hydration-log"]["complete"]
