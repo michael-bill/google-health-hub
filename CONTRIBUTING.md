@@ -11,6 +11,9 @@ and pytest before commits. Live API checks belong in opt-in `scripts/`, not CI.
 - `store.py`: users, cache, cursors, exports and operational statistics in SQLite.
 - `server.py`: MCP contracts, request identity and HTTP authentication.
 - `cli.py`: startup, local administration and client header helper.
+- `writes.py`: typed manual entries and Google's units and time mapping.
+- `oauth.py` and `oauth_store.py`: consent, account binding and session grants.
+- `admin.py` and `pages.py`: owner access, invitation links and browser UI.
 - `config.py`: environment and private OAuth configuration.
 
 Keep handlers thin and business logic independently testable. Preserve units and

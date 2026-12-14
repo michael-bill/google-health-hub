@@ -21,6 +21,7 @@ class Settings:
     cache_seconds: int = 300
     auth_mode: str = "forwarded"
     public_url: str = ""
+    admin_user_id: str = ""
     token_key_file: Path | None = None
     allowed_hosts: tuple[str, ...] = ("127.0.0.1:*", "localhost:*", "[::1]:*")
     allowed_origins: tuple[str, ...] = ("http://127.0.0.1:*", "http://localhost:*")
@@ -72,6 +73,7 @@ class Settings:
             cache_seconds=int(os.getenv("CACHE_TTL_SECONDS", "300")),
             auth_mode=mode,
             public_url=public_url,
+            admin_user_id=os.getenv("HEALTH_ADMIN_USER_ID", "").strip(),
             token_key_file=Path(key_file).expanduser() if key_file else None,
             allowed_hosts=tuple(
                 os.getenv("MCP_ALLOWED_HOSTS", "127.0.0.1:*,localhost:*,[::1]:*").split(",")

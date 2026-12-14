@@ -25,48 +25,29 @@ from mcp.server.auth.settings import ClientRegistrationOptions, RevocationOption
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import AnyHttpUrl
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
+from starlette.responses import JSONResponse, RedirectResponse
 from starlette.routing import Route
 
-from .catalog import SCOPES
+from .admin import INVITE_COOKIE, Admin
+from .catalog import GOOGLE_SCOPE, GOOGLE_WRITES, READ, SCOPES, WRITE
 from .errors import HealthError
 from .oauth_store import OAuthStore
+from .pages import SECURE_HEADERS, page
 from .store import digest
 
-MCP_SCOPE = "health:read"
-SECURE_HEADERS = {
-    "Cache-Control": "no-store",
-    "Referrer-Policy": "no-referrer",
-    "X-Content-Type-Options": "nosniff",
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'",
-}
+MCP_SCOPES = [READ, WRITE]
+ADMIN_LOGIN = "internal-admin"
 
 
 def challenge(verifier: str) -> str:
     return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
 
 
-def page(title: str, body: str, status: int = 200):
-    return HTMLResponse(
-        '<!doctype html><html lang="en"><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>{html.escape(title)}</title><style>"
-        "body{font:17px system-ui;max-width:620px;margin:8vh auto;padding:24px;line-height:1.6;"
-        "color:#17322d;background:#f7faf8}h1{line-height:1.2}input,button{font:inherit;padding:12px;"
-        "box-sizing:border-box;width:100%;margin:10px 0}button{background:#175e4c;color:white;"
-        "border:0;border-radius:8px;cursor:pointer}code{overflow-wrap:anywhere}"
-        "</style><main>" + f"<h1>{html.escape(title)}</h1>{body}</main></html>",
-        status_code=status,
-        # no-referrer makes browsers send Origin:null for ordinary form POSTs.
-        # Keep same-origin form origins while withholding referrers from Google.
-        headers={**SECURE_HEADERS, "Referrer-Policy": "same-origin"},
-    )
-
-
 class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken, AccessToken]):
     def __init__(self, settings, repository: OAuthStore, http):
         self.settings, self.repository, self.http = settings, repository, http
         self.store = repository.store
+        self.admin = Admin(self)
         self.origin = settings.public_url
         self.resource = self.origin + "/mcp"
         self.callback_url = self.origin + "/oauth/google/callback"
@@ -117,9 +98,11 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             raise AuthorizeError("invalid_request", "Incorrect resource")
         if not re.fullmatch(r"[A-Za-z0-9_-]{43}", params.code_challenge):
             raise AuthorizeError("invalid_request", "S256 PKCE is required")
-        if params.scopes and params.scopes != [MCP_SCOPE]:
-            raise AuthorizeError("invalid_scope", "Unsupported scope")
-        params.resource, params.scopes = self.resource, [MCP_SCOPE]
+        requested = set(params.scopes or [READ])
+        if READ not in requested or not requested.issubset(MCP_SCOPES):
+            raise AuthorizeError("invalid_scope", "Request health:read with optional health:write")
+        params.resource = self.resource
+        params.scopes = [scope for scope in MCP_SCOPES if scope in requested]
         request_id = secrets.token_urlsafe(32)
         self.repository.prune()
         with self.store.connect() as db:
@@ -138,7 +121,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 "SELECT * FROM oauth_pending WHERE id=? AND expires_at>?",
                 (digest(request_id), time.time()),
             ).fetchone()
-        if not row:
+        if not row or row["client_id"] == ADMIN_LOGIN:
             raise HealthError("AUTHORIZATION_EXPIRED_RESTART_LOGIN")
         return dict(row)
 
@@ -155,6 +138,22 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                         "UPDATE oauth_pending SET csrf_hash=? WHERE id=? AND google_state_hash IS NULL",
                         (digest(csrf), pending["id"]),
                     )
+                asks_write = WRITE in params.scopes
+                write_notice = (
+                    "<p><strong>This client also requests permission to add records.</strong> "
+                    "It can log weight, body fat, water, meals with nutrients, workouts and sleep. "
+                    "Google permissions also cover editing or deleting the app's own entries. "
+                    "This server only offers creation. Choose which categories to allow at Google.</p>"
+                    if asks_write
+                    else ""
+                )
+                button = "Allow reading and logging" if asks_write else "Allow"
+                invite_field = (
+                    '<label><input style="width:auto" type="checkbox" name="use_link" value="yes" checked> '
+                    "Use invitation from this browser</label>"
+                    if INVITE_COOKIE in request.cookies
+                    else ""
+                )
                 body = (
                     f"<p>Allow <strong>{html.escape(client.client_name or 'MCP client')}</strong> "
                     "to read your Fitbit / Google Health data through this server?</p>"
@@ -162,13 +161,15 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                     "<p>This grants access to activity, health measurements, sleep, profile, "
                     "settings, nutrition and workout routes. Google credentials are encrypted "
                     "on this server. Health records may be cached and exported.</p>"
+                    f"{write_notice}"
                     '<form method="post" action="/oauth/consent">'
                     f'<input type="hidden" name="request" value="{html.escape(request_id)}">'
                     f'<input type="hidden" name="csrf" value="{csrf}">'
+                    f"{invite_field}"
                     "<label>Invitation key (first connection only)"
                     '<input type="password" name="invite" autocomplete="off" maxlength="256"></label>'
                     "<p>Already connected? Leave the invitation empty and choose the same Google account.</p>"
-                    '<button type="submit">Allow and continue to Google</button></form>'
+                    f'<button type="submit">{button} and continue to Google</button></form>'
                     "<p>Close this page to cancel. Only continue if you initiated this connection.</p>"
                 )
                 response = page("Connect Google Health", body)
@@ -194,10 +195,16 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 or digest(csrf) != pending["csrf_hash"]
             ):
                 raise HealthError("CONSENT_CSRF_INVALID")
-            invitation = str(form.get("invite", ""))
-            uid = self.store.authenticate(invitation) if invitation else None
-            if invitation and not uid:
-                raise HealthError("INVITATION_INVALID")
+            invitation = str(form.get("invite", "")).strip()
+            uid = None
+            if invitation.startswith("gh_") and len(invitation) == 46:
+                uid = self.repository.invitation(invitation)
+            elif invitation:
+                uid = self.store.authenticate(invitation)
+                if not uid:
+                    raise HealthError("INVITATION_INVALID")
+            elif form.get("use_link") == "yes":
+                uid = self.repository.invitation(request.cookies.get(INVITE_COOKIE, ""))
             google_state, browser, verifier = (secrets.token_urlsafe(32) for _ in range(3))
             with self.store.connect() as db:
                 changed = db.execute(
@@ -214,37 +221,66 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 ).rowcount
             if not changed:
                 raise HealthError("AUTHORIZATION_ALREADY_STARTED")
-            url = "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(
-                {
-                    "client_id": self.settings.client_id,
-                    "redirect_uri": self.callback_url,
-                    "response_type": "code",
-                    "scope": " ".join(SCOPES),
-                    "state": google_state,
-                    "access_type": "offline",
-                    "prompt": "consent",
-                    "code_challenge_method": "S256",
-                    "code_challenge": challenge(verifier),
-                }
-            )
-            response = RedirectResponse(url, 303, headers=SECURE_HEADERS)
-            # Bind the Google callback to this browser only after explicit MCP consent.
-            response.set_cookie(
-                "__Host-health-login",
-                browser,
-                secure=True,
-                httponly=True,
-                samesite="lax",
-                max_age=600,
-            )
-            response.delete_cookie("__Host-health-consent", secure=True, httponly=True)
-            return response
+            params = AuthorizationParams.model_validate_json(pending["params"])
+            scopes = SCOPES + GOOGLE_WRITES if WRITE in params.scopes else SCOPES
+            return self.google_redirect(scopes, google_state, browser, verifier)
         except HealthError as exc:
             return page(
                 "Connection not completed",
                 f"<p>{exc.code}</p><p>Restart login from your MCP client.</p>",
                 400,
             )
+
+    def start_admin_login(self):
+        self.repository.prune()
+        key, state, browser, verifier = (secrets.token_urlsafe(32) for _ in range(4))
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT COUNT(*) FROM oauth_pending").fetchone()[0] >= 500:
+                return page("Too many pending logins", "<p>Try again later.</p>", 429)
+            db.execute(
+                "INSERT INTO oauth_pending(id, client_id, params, expires_at, browser_hash, "
+                "google_state_hash, encrypted_verifier) VALUES(?,?,?,?,?,?,?)",
+                (
+                    key,
+                    ADMIN_LOGIN,
+                    "{}",
+                    time.time() + 600,
+                    digest(browser),
+                    digest(state),
+                    self.repository.vault.seal(verifier, "pending:" + key),
+                ),
+            )
+        return self.google_redirect(
+            [GOOGLE_SCOPE + "profile.readonly"], state, browser, verifier, admin=True
+        )
+
+    def google_redirect(self, scopes, google_state, browser, verifier, *, admin=False):
+        url = "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(
+            {
+                "client_id": self.settings.client_id,
+                "redirect_uri": self.callback_url,
+                "response_type": "code",
+                "scope": " ".join(scopes),
+                "state": google_state,
+                "access_type": "online" if admin else "offline",
+                "prompt": "select_account" if admin else "consent",
+                "code_challenge_method": "S256",
+                "code_challenge": challenge(verifier),
+            }
+        )
+        response = RedirectResponse(url, 303, headers=SECURE_HEADERS)
+        # Bind the Google callback to this browser only after explicit MCP consent.
+        response.set_cookie(
+            "__Host-health-login",
+            browser,
+            secure=True,
+            httponly=True,
+            samesite="lax",
+            max_age=600,
+        )
+        response.delete_cookie("__Host-health-consent", secure=True, httponly=True)
+        return response
 
     async def callback(self, request: Request):
         try:
@@ -277,7 +313,8 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 raise HealthError("GOOGLE_CODE_EXCHANGE_FAILED")
             tokens = response.json()
             granted = tokens.get("scope", "").split()
-            if not set(SCOPES).issubset(granted):
+            admin = row["client_id"] == ADMIN_LOGIN
+            if not admin and not set(SCOPES).issubset(granted):
                 raise HealthError("GOOGLE_SCOPES_MISSING_RECONNECT")
             identity = await self.http.get(
                 "https://health.googleapis.com/v4/users/me/identity",
@@ -285,30 +322,30 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             )
             if identity.status_code != 200 or not identity.json().get("healthUserId"):
                 raise HealthError("GOOGLE_IDENTITY_UNAVAILABLE")
-            uid = self.repository.save_connection(
-                identity.json()["healthUserId"],
-                tokens.get("refresh_token"),
-                granted,
-                row["invite_owner"],
-            )
+            if admin:
+                response = self.admin.sign_in(identity.json()["healthUserId"])
+                response.delete_cookie("__Host-health-login", secure=True, httponly=True)
+                return response
             params = AuthorizationParams.model_validate_json(row["params"])
             code = secrets.token_urlsafe(32)
+            can_write = WRITE in params.scopes and bool(set(GOOGLE_WRITES).intersection(granted))
             auth_code = AuthorizationCode(
                 code="",
                 client_id=row["client_id"],
-                scopes=params.scopes,
+                scopes=MCP_SCOPES if can_write else [READ],
                 expires_at=time.time() + 120,
                 code_challenge=params.code_challenge,
                 redirect_uri=params.redirect_uri,
                 redirect_uri_provided_explicitly=params.redirect_uri_provided_explicitly,
                 resource=self.resource,
-                subject=uid,
             )
-            with self.store.connect() as db:
-                db.execute(
-                    "INSERT INTO oauth_codes VALUES(?,?,?)",
-                    (digest(code), auth_code.model_dump_json(), auth_code.expires_at),
-                )
+            self.repository.save_connection(
+                identity.json()["healthUserId"],
+                tokens.get("refresh_token"),
+                granted,
+                row["invite_owner"],
+                authorization_code=(digest(code), auth_code),
+            )
             response = RedirectResponse(
                 construct_redirect_uri(str(params.redirect_uri), code=code, state=params.state),
                 303,
@@ -328,6 +365,8 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 400,
             )
         response.delete_cookie("__Host-health-login", secure=True, httponly=True)
+        if response.status_code == 303:
+            response.delete_cookie(INVITE_COOKIE, secure=True, httponly=True)
         return response
 
     async def load_authorization_code(self, client, authorization_code):
@@ -359,7 +398,12 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             if saved.client_id != client.client_id or not enabled:
                 raise TokenError("invalid_grant", "Grant unavailable")
             result = self.repository.issue(
-                db, saved.subject, client.client_id, saved.scopes, self.resource
+                db,
+                saved.subject,
+                client.client_id,
+                saved.scopes,
+                self.resource,
+                family=digest(authorization_code.code) if WRITE in saved.scopes else None,
             )
         return OAuthToken(**result)
 
@@ -369,7 +413,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             return None
         if row["revoked"]:
             with self.store.connect() as db:
-                db.execute("UPDATE oauth_grants SET revoked=1 WHERE family=?", (row["family"],))
+                self.repository.revoke_family(db, row["family"])
             return None
         return RefreshToken(
             token=refresh_token,
@@ -395,10 +439,12 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 raise TokenError("invalid_grant", "Grant unavailable")
             if row["revoked"] or row["expires_at"] <= time.time():
                 failed = True
-            elif not set(scopes).issubset(json.loads(row["scopes"])):
+            elif READ not in scopes or not set(scopes).issubset(json.loads(row["scopes"])):
                 raise TokenError("invalid_scope", "Scope escalation forbidden")
-            db.execute("UPDATE oauth_grants SET revoked=1 WHERE family=?", (row["family"],))
-            if not failed:
+            if failed:
+                self.repository.revoke_family(db, row["family"])
+            else:
+                db.execute("UPDATE oauth_grants SET revoked=1 WHERE family=?", (row["family"],))
                 result = self.repository.issue(
                     db, row["owner"], client.client_id, scopes, row["resource"], row["family"]
                 )
@@ -408,11 +454,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
 
     async def load_access_token(self, token):
         row = self.repository.grant(token, "access")
-        if (
-            not row
-            or row["resource"] != self.resource
-            or MCP_SCOPE not in json.loads(row["scopes"])
-        ):
+        if not row or row["resource"] != self.resource or READ not in json.loads(row["scopes"]):
             return None
         return AccessToken(
             token=token,
@@ -421,6 +463,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             expires_at=int(row["expires_at"]),
             resource=row["resource"],
             subject=row["owner"],
+            claims={"family": row["family"]},
         )
 
     async def revoke_token(self, token):
@@ -429,14 +472,29 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 "SELECT family FROM oauth_grants WHERE hash=?", (digest(token.token),)
             ).fetchone()
             if row:
-                db.execute("UPDATE oauth_grants SET revoked=1 WHERE family=?", (row["family"],))
+                self.repository.revoke_family(db, row["family"])
+
+    @staticmethod
+    def public_endpoint(path: str) -> bool:
+        return path in {
+            "/admin",
+            "/join",
+            "/",
+            "/healthz",
+            "/authorize",
+            "/token",
+            "/register",
+            "/revoke",
+            "/oauth/consent",
+            "/oauth/google/callback",
+        } or path.startswith("/.well-known/")
 
     def routes(self):
         routes = create_auth_routes(
             self,
             AnyHttpUrl(self.origin),
             client_registration_options=ClientRegistrationOptions(
-                enabled=True, valid_scopes=[MCP_SCOPE], default_scopes=[MCP_SCOPE]
+                enabled=True, valid_scopes=MCP_SCOPES, default_scopes=MCP_SCOPES
             ),
             revocation_options=RevocationOptions(enabled=True),
         )
@@ -444,7 +502,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             create_protected_resource_routes(
                 AnyHttpUrl(self.resource),
                 [AnyHttpUrl(self.origin)],
-                [MCP_SCOPE],
+                [READ],
                 "Google Health MCP",
             )
         )
@@ -461,6 +519,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 ),
             ]
         )
+        routes.extend(self.admin.routes())
         return routes
 
 
@@ -475,27 +534,17 @@ class OAuthBoundary:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         path = scope["path"]
-        public = path in {
-            "/",
-            "/healthz",
-            "/authorize",
-            "/token",
-            "/register",
-            "/revoke",
-            "/oauth/consent",
-            "/oauth/google/callback",
-        } or path.startswith("/.well-known/")
-        if not public:
+        if not self.provider.public_endpoint(path):
             return await self.app(scope, receive, send)
         now = time.monotonic()
-        key = ((scope.get("client") or ("unknown",))[0], path)
+        key = ((scope.get("client") or ("unknown",))[0], path, scope["method"])
         since, count = self.buckets.get(key, (now, 0))
         if now - since >= 60:
             since, count = now, 0
         if len(self.buckets) >= 2000 and key not in self.buckets:
             self.buckets.pop(next(iter(self.buckets)))
         self.buckets[key] = (since, count + 1)
-        limit = 10 if path == "/register" else 120
+        limit = 10 if path in ("/register", "/admin") and scope["method"] == "POST" else 120
         if count >= limit:
             return await JSONResponse(
                 {"error": "rate_limited"}, 429, headers={"Retry-After": "60"}

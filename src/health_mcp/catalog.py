@@ -10,8 +10,9 @@ from .errors import HealthError
 CATALOG = {
     r["name"]: r for r in json.loads(files("health_mcp").joinpath("catalog.json").read_text())
 }
+GOOGLE_SCOPE = "https://www.googleapis.com/auth/googlehealth."
 SCOPES = [
-    "https://www.googleapis.com/auth/googlehealth." + s + ".readonly"
+    GOOGLE_SCOPE + s + ".readonly"
     for s in (
         "activity_and_fitness",
         "health_metrics_and_measurements",
@@ -22,6 +23,19 @@ SCOPES = [
         "location",
     )
 ]
+READ = "health:read"
+WRITE = "health:write"
+WRITE_SCOPES = {
+    name: GOOGLE_SCOPE + category + ".writeonly"
+    for category, names in {
+        "health_metrics_and_measurements": ("weight", "body-fat"),
+        "nutrition": ("hydration-log", "nutrition-log"),
+        "activity_and_fitness": ("exercise",),
+        "sleep": ("sleep",),
+    }.items()
+    for name in names
+}
+GOOGLE_WRITES = sorted(set(WRITE_SCOPES.values()))
 SHORT_ROLLUP = {
     "calories-in-heart-rate-zone",
     "heart-rate",

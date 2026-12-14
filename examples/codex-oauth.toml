@@ -1,5 +1,7 @@
 # OAuth mode requires only the URL. Do not add Google credential headers.
-[mcp_servers.google_health_remote]
+[mcp_servers.google_health]
 url = "https://health.example.com/mcp"
 startup_timeout_sec = 30
 tool_timeout_sec = 180
+# Optional: request read and create permissions on next login.
+# scopes = ["health:read", "health:write"]

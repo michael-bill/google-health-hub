@@ -29,12 +29,30 @@ never logs tokens or codes. Client ID Metadata Documents are not fetched; DCR
 and stored clients are supported. Public OAuth endpoints have bounded bodies,
 registration capacity and in-process rate limiting.
 
+## Optional writes and invitations
+
+- Writes require a browser-authorized MCP grant with `health:write`, the Google
+  permission originally granted to that session, and matching scope on the
+  current Google access token. Refresh can narrow permissions. OAuth sessions
+  use an additional encrypted Google credential per write-enabled token family.
+- Only six typed create operations are exposed. A hash of the normalized entry,
+  owner, receipt time and resulting record ID support duplicate prevention.
+  No raw input is stored in this receipt. Distinct or delayed submissions can
+  still produce duplicates. Review estimates and authorize tools individually.
+- The optional admin session requires a fresh Google identity check against the
+  configured bound user. It expires in one hour. MCP access alone cannot manage
+  invitations. Invite secrets travel in the link fragment and a same-origin
+  POST, never in MCP arguments. Protect the entire link like a password.
+- A link is a bearer invitation for one initial registration, not a time limit
+  on subsequent access. Validation, redemption and account binding are atomic.
+  Guests cannot change the configured owner.
+
 ## Operational limits
 
 - Use TLS for non-loopback connections. Disable proxy access logs containing
   callback query strings, and never dump headers or token endpoint bodies.
 - A Google identity check precedes health tools, including cached reads. Tool
-  arguments cannot switch users, override upstream hosts or perform Google writes.
+  arguments cannot switch users or override upstream hosts.
 - Google access tokens exist only in process memory. The running application and
   its machine administrator can access decrypted credentials. Encryption protects
   a database-only leak, not full server compromise.

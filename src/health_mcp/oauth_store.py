@@ -5,6 +5,9 @@ import secrets
 import time
 import uuid
 
+from mcp.server.auth.provider import AuthorizationCode
+
+from .catalog import GOOGLE_WRITES, WRITE
 from .errors import HealthError
 from .google import Credentials
 from .store import Store, digest
@@ -34,6 +37,15 @@ class OAuthStore:
                     client_id TEXT NOT NULL, scopes TEXT NOT NULL, resource TEXT NOT NULL,
                     family TEXT NOT NULL, expires_at REAL NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
                 CREATE INDEX IF NOT EXISTS oauth_grant_family ON oauth_grants(family);
+                CREATE TABLE IF NOT EXISTS google_write_grants (
+                    family TEXT PRIMARY KEY, owner TEXT NOT NULL, client_id TEXT NOT NULL,
+                    encrypted_refresh TEXT NOT NULL, scopes TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS admin_sessions (
+                    hash TEXT PRIMARY KEY, owner TEXT NOT NULL, expires_at REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS invitations (
+                    id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, label TEXT NOT NULL,
+                    created_at REAL NOT NULL, expires_at REAL NOT NULL,
+                    revoked_at REAL, used_at REAL, member TEXT UNIQUE);
             """)
         self.prune()
 
@@ -44,30 +56,39 @@ class OAuthStore:
             db.execute("DELETE FROM oauth_codes WHERE expires_at<?", (now,))
             # Keep spent refresh tokens until expiry to detect replay and revoke a family.
             db.execute("DELETE FROM oauth_grants WHERE expires_at<?", (now,))
+            db.execute("DELETE FROM admin_sessions WHERE expires_at<=?", (now,))
+            db.execute(
+                "DELETE FROM invitations WHERE member IS NULL AND expires_at<?",
+                (now - 30 * 86400,),
+            )
+            db.execute("""
+                DELETE FROM google_write_grants AS w WHERE NOT EXISTS (
+                    SELECT 1 FROM oauth_grants g WHERE g.family=w.family AND g.revoked=0
+                ) AND NOT EXISTS (SELECT 1 FROM oauth_codes c WHERE c.hash=w.family)
+            """)
 
     def save_connection(
-        self, account: str, refresh: str | None, scopes: list[str], invite_owner=None
+        self,
+        account: str,
+        refresh: str | None,
+        scopes: list[str],
+        invite_owner=None,
+        *,
+        authorization_code: tuple[str, AuthorizationCode] | None = None,
     ):
+        write_family = (
+            authorization_code[0]
+            if authorization_code and WRITE in authorization_code[1].scopes
+            else None
+        )
         account_hash = digest(account)
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            owner = db.execute(
-                "SELECT id FROM users WHERE account_hash=? AND enabled=1", (account_hash,)
-            ).fetchone()
-            if invite_owner:
-                invited = db.execute(
-                    "SELECT id,account_hash FROM users WHERE id=? AND enabled=1", (invite_owner,)
-                ).fetchone()
-                if not invited or invited["account_hash"] not in (None, account_hash):
-                    raise HealthError("GOOGLE_ACCOUNT_MISMATCH")
-                if owner and owner["id"] != invite_owner:
-                    raise HealthError("GOOGLE_ACCOUNT_ALREADY_LINKED")
-                owner = invited
-            if not owner:
-                raise HealthError("INVITATION_REQUIRED")
-            uid = owner["id"]
+            uid = self.resolve_owner(db, account_hash, invite_owner)
             old = db.execute("SELECT * FROM google_connections WHERE owner=?", (uid,)).fetchone()
             context = f"google:{uid}:{self.client_id}"
+            if write_family and not refresh:
+                raise HealthError("GOOGLE_REFRESH_TOKEN_MISSING_RECONNECT")
             if refresh:
                 encrypted = self.vault.seal(refresh, context)
             elif old and old["client_id"] == self.client_id:
@@ -75,11 +96,98 @@ class OAuthStore:
             else:
                 raise HealthError("GOOGLE_REFRESH_TOKEN_MISSING_RECONNECT")
             db.execute("UPDATE users SET account_hash=? WHERE id=?", (account_hash, uid))
-            db.execute(
-                "INSERT OR REPLACE INTO google_connections VALUES(?,?,?,?,?,?)",
-                (uid, account_hash, self.client_id, encrypted, json.dumps(scopes), time.time()),
-            )
+            if not write_family or not old or old["client_id"] != self.client_id:
+                db.execute(
+                    "INSERT OR REPLACE INTO google_connections VALUES(?,?,?,?,?,?)",
+                    (uid, account_hash, self.client_id, encrypted, json.dumps(scopes), time.time()),
+                )
+            if write_family:
+                # Each client keeps the exact Google consent it received. Reconnecting
+                # a second client cannot expand the first one's permissions.
+                allowed = sorted(set(GOOGLE_WRITES).intersection(scopes))
+                db.execute(
+                    "INSERT INTO google_write_grants VALUES(?,?,?,?,?)",
+                    (
+                        write_family,
+                        uid,
+                        self.client_id,
+                        self.vault.seal(refresh, f"{context}:{write_family}"),
+                        json.dumps(allowed),
+                    ),
+                )
+            if authorization_code:
+                code_hash, auth_code = authorization_code
+                auth_code.subject = uid
+                db.execute(
+                    "INSERT INTO oauth_codes VALUES(?,?,?)",
+                    (code_hash, auth_code.model_dump_json(), auth_code.expires_at),
+                )
         return uid
+
+    def resolve_owner(self, db, account_hash: str, invite_owner: str | None) -> str:
+        owner = db.execute(
+            "SELECT id FROM users WHERE account_hash=? AND enabled=1", (account_hash,)
+        ).fetchone()
+        if invite_owner and invite_owner.startswith("invite:"):
+            if owner:
+                raise HealthError("ACCOUNT_ALREADY_LINKED_LEAVE_INVITATION_EMPTY")
+            return self.accept_invitation(db, invite_owner.removeprefix("invite:"))
+        elif invite_owner:
+            invited = db.execute(
+                "SELECT id,account_hash FROM users WHERE id=? AND enabled=1", (invite_owner,)
+            ).fetchone()
+            if not invited or invited["account_hash"] not in (None, account_hash):
+                raise HealthError("GOOGLE_ACCOUNT_MISMATCH")
+            if owner and owner["id"] != invite_owner:
+                raise HealthError("GOOGLE_ACCOUNT_ALREADY_LINKED")
+            owner = invited
+        if not owner:
+            raise HealthError("INVITATION_REQUIRED")
+        return owner["id"]
+
+    @staticmethod
+    def accept_invitation(db, invitation_id: str):
+        # Consume only inside the same transaction as the verified account binding.
+        uid = str(uuid.uuid4())
+        now = time.time()
+        row = db.execute(
+            "UPDATE invitations SET member=?,used_at=? WHERE id=? AND expires_at>? "
+            "AND revoked_at IS NULL AND member IS NULL RETURNING id",
+            (uid, now, invitation_id, now),
+        ).fetchone()
+        if not row:
+            raise HealthError("INVITATION_EXPIRED_OR_USED")
+        db.execute(
+            "INSERT INTO users(id,label,token_hash,created_at) VALUES(?,?,?,?)",
+            (uid, f"guest-{uid}", digest(secrets.token_urlsafe(48)), now),
+        )
+        return uid
+
+    def invitation(self, token: str) -> str:
+        with self.store.connect() as db:
+            row = db.execute(
+                "SELECT id FROM invitations WHERE token_hash=? AND expires_at>? "
+                "AND revoked_at IS NULL AND member IS NULL",
+                (digest(token), time.time()),
+            ).fetchone()
+        if not row:
+            raise HealthError("INVITATION_EXPIRED_OR_USED")
+        return "invite:" + row["id"]
+
+    def writer(self, uid: str, family: str) -> tuple[Credentials, frozenset[str]]:
+        with self.store.connect() as db:
+            row = db.execute(
+                "SELECT w.* FROM google_write_grants w JOIN users u ON u.id=w.owner "
+                "WHERE w.owner=? AND w.family=? AND w.client_id=? AND u.enabled=1",
+                (uid, family, self.client_id),
+            ).fetchone()
+        if not row:
+            raise HealthError("GOOGLE_WRITE_RECONNECT_REQUIRED")
+        context = f"google:{uid}:{self.client_id}:{family}"
+        refresh = self.vault.open(row["encrypted_refresh"], context)
+        return Credentials(self.client_id, self.client_secret, refresh), frozenset(
+            json.loads(row["scopes"])
+        )
 
     def credentials(self, uid: str) -> Credentials:
         with self.store.connect() as db:
@@ -93,10 +201,22 @@ class OAuthStore:
         refresh = self.vault.open(row["encrypted_refresh"], f"google:{uid}:{self.client_id}")
         return Credentials(self.client_id, self.client_secret, refresh)
 
+    @staticmethod
+    def revoke_family(db, family: str):
+        db.execute("UPDATE oauth_grants SET revoked=1 WHERE family=?", (family,))
+        db.execute("DELETE FROM google_write_grants WHERE family=?", (family,))
+
+    @staticmethod
+    def disconnect(db, uid: str):
+        db.execute("UPDATE oauth_grants SET revoked=1 WHERE owner=?", (uid,))
+        db.execute("DELETE FROM google_write_grants WHERE owner=?", (uid,))
+        db.execute("DELETE FROM oauth_codes WHERE json_extract(payload, '$.subject')=?", (uid,))
+        db.execute("DELETE FROM google_connections WHERE owner=?", (uid,))
+        db.execute("DELETE FROM admin_sessions WHERE owner=?", (uid,))
+
     def revoke_user(self, uid: str):
         with self.store.connect() as db:
-            db.execute("UPDATE oauth_grants SET revoked=1 WHERE owner=?", (uid,))
-            db.execute("DELETE FROM google_connections WHERE owner=?", (uid,))
+            self.disconnect(db, uid)
 
     def grant(self, token: str, kind: str, include_revoked=False):
         with self.store.connect() as db:
@@ -112,6 +232,8 @@ class OAuthStore:
 
     def issue(self, db, uid: str, client_id: str, scopes: list[str], resource: str, family=None):
         family = family or uuid.uuid4().hex
+        if WRITE not in scopes:
+            db.execute("DELETE FROM google_write_grants WHERE family=?", (family,))
         access, refresh = secrets.token_urlsafe(48), secrets.token_urlsafe(48)
         for value, kind, lifetime in ((access, "access", 900), (refresh, "refresh", 30 * 86400)):
             db.execute(

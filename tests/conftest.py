@@ -1,5 +1,6 @@
 import httpx
 import pytest
+from oauth_flow import oauth as oauth
 
 from health_mcp.config import Settings
 from health_mcp.google import Counters, Credentials, GoogleClient

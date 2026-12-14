@@ -11,7 +11,7 @@ from mcp.types import ToolAnnotations
 from starlette.responses import FileResponse, JSONResponse
 from starlette.types import ASGIApp
 
-from .catalog import CATALOG, SCOPES
+from .catalog import CATALOG, GOOGLE_WRITES, SCOPES, WRITE, WRITE_SCOPES
 from .errors import HealthError
 from .google import Counters, Credentials, GoogleClient
 from .service import Caller, HealthService
@@ -50,6 +50,10 @@ class Runtime:
         if uid is None:
             raise HealthError("MCP_AUTHENTICATION_REQUIRED")
         if self.oauth:
+            family = request.scope.get("write_family")
+            if family:
+                creds, scopes = self.oauth.repository.writer(uid, family)
+                return Caller(uid, creds, Counters(), scopes)
             return Caller(uid, self.oauth.repository.credentials(uid), Counters())
         headers = request.headers
         # A remote caller NEVER inherits the owner's refresh token.
@@ -64,13 +68,15 @@ class Runtime:
         )
         return Caller(uid, creds, Counters())
 
-    async def invoke(self, tool, ctx, handler, google_required=True):
+    async def invoke(self, tool, ctx, handler, google_required=True, *, write_type=None):
         started = time.monotonic()
         caller = None
         error = None
         outcome = "ok"
         try:
             caller = self.caller(ctx)
+            if write_type and WRITE_SCOPES[write_type] not in caller.write_scopes:
+                raise HealthError("WRITE_PERMISSION_REQUIRED_RECONNECT_WITH_HEALTH_WRITE")
             if google_required:
                 await self.service.check_identity(caller)
             result = await handler(caller)
@@ -120,7 +126,9 @@ def make_server(runtime: Runtime) -> FastMCP:
     mcp = FastMCP(
         "google-health",
         instructions=(
-            "Read-only Google Health access. Start with list_data_types or get_profile. "
+            "For live permissions call get_data_status. For supported queries call list_data_types. "
+            "Only call log_* for explicit requests to add entries. Confirm estimated values first. "
+            "Check timestamps and units. Do not retry unconfirmed writes or claim success. "
             "Ranges are start-inclusive, end-exclusive. Date-only bounds use recorded civil time. "
             "Follow next_cursor until complete; partial or empty data is not a zero measurement. "
             "Never request credentials as tool arguments. Results contain personal health data."
@@ -175,14 +183,19 @@ def make_server(runtime: Runtime) -> FastMCP:
 
     @mcp.tool(annotations=ro)
     async def get_data_status(ctx: Context) -> dict:
-        """Validate Google access and report granted scopes. This does not assert that measurements exist."""
+        """Check connectivity and writable_data_types before logging. An empty list means read-only."""
 
         async def run(c):
             access = await runtime.google.access(c.credentials, c.counters)
             return {
                 "connected": True,
                 "granted_scopes": access.scopes,
-                "configured_scopes": SCOPES,
+                "writable_data_types": [
+                    name
+                    for name, scope in WRITE_SCOPES.items()
+                    if scope in c.write_scopes and scope in access.scopes
+                ],
+                "configured_scopes": SCOPES + GOOGLE_WRITES if runtime.oauth else SCOPES,
                 "supported_data_types": len(CATALOG),
                 "historical_coverage": "Check the requested type and period with query_data",
             }
@@ -318,6 +331,10 @@ def make_server(runtime: Runtime) -> FastMCP:
 
         return await runtime.invoke("read_export", ctx, run)
 
+    if runtime.oauth:
+        from .writes import register_writes
+
+        register_writes(mcp, runtime)
     return mcp
 
 
@@ -332,19 +349,7 @@ class AuthenticatedApp:
         if scope["path"] == "/healthz":
             return await JSONResponse({"status": "ok"})(scope, receive, send)
         oauth = self.runtime.oauth
-        if oauth and (
-            scope["path"]
-            in {
-                "/",
-                "/authorize",
-                "/token",
-                "/register",
-                "/revoke",
-                "/oauth/consent",
-                "/oauth/google/callback",
-            }
-            or scope["path"].startswith("/.well-known/")
-        ):
+        if oauth and oauth.public_endpoint(scope["path"]):
             return await self.app(scope, receive, send)
         auth = headers.get(b"authorization", b"")
         uid = None
@@ -354,6 +359,8 @@ class AuthenticatedApp:
                 if oauth:
                     access = await oauth.load_access_token(token)
                     uid = access.subject if access else None
+                    if access and WRITE in access.scopes:
+                        scope["write_family"] = access.claims["family"]
                 else:
                     uid = self.runtime.store.authenticate(token)
             except UnicodeError:

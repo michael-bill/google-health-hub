@@ -1,13 +1,15 @@
-"""Google OAuth and read-only HTTP boundary; upstream secrets never enter errors."""
+"""Google OAuth, retryable reads and single-attempt creates."""
 
 import asyncio
 import hashlib
 import json
+import re
 import time
 from dataclasses import dataclass, field
 
 import httpx
 
+from .catalog import WRITE_SCOPES
 from .errors import HealthError
 
 
@@ -99,6 +101,46 @@ class GoogleClient:
                 self.tokens[key] = result
                 return result
             raise HealthError("GOOGLE_TOKEN_ERROR")
+
+    async def create_point(self, access: Access, counters: Counters, name: str, body: dict) -> str:
+        """Return the confirmed record ID. Never retry a potentially accepted POST."""
+        if name not in WRITE_SCOPES or WRITE_SCOPES[name] not in access.scopes:
+            raise HealthError("GOOGLE_WRITE_SCOPE_REQUIRED")
+        counters.google_requests += 1
+        url = f"https://health.googleapis.com/v4/users/me/dataTypes/{name}/dataPoints"
+        try:
+            response = await self.http.post(
+                url, json=body, headers={"Authorization": "Bearer " + access.token}
+            )
+        except httpx.HTTPError:
+            raise HealthError("WRITE_UNCONFIRMED_CHECK_GOOGLE") from None
+        rejected = {
+            400: "GOOGLE_INVALID_ENTRY",
+            401: "GOOGLE_REAUTHORIZE_REQUIRED",
+            403: "GOOGLE_PERMISSION_DENIED",
+            404: "GOOGLE_NOT_FOUND",
+            429: "GOOGLE_RATE_LIMITED",
+        }
+        if response.status_code in rejected:
+            raise HealthError(rejected[response.status_code], response.status_code)
+        if not response.is_success:
+            raise HealthError("WRITE_UNCONFIRMED_CHECK_GOOGLE")
+        try:
+            operation = response.json()
+        except ValueError:
+            raise HealthError("WRITE_UNCONFIRMED_CHECK_GOOGLE") from None
+        if not isinstance(operation, dict) or operation.get("done") is not True:
+            raise HealthError("WRITE_UNCONFIRMED_CHECK_GOOGLE")
+        if "error" in operation:
+            raise HealthError("GOOGLE_WRITE_REJECTED")
+        point = operation.get("response")
+        resource = point.get("name") if isinstance(point, dict) else None
+        if not isinstance(resource, str) or not re.fullmatch(
+            rf"users/[a-zA-Z0-9-]{{1,63}}/dataTypes/{name}/dataPoints/[a-zA-Z0-9_-]{{1,256}}",
+            resource,
+        ):
+            raise HealthError("WRITE_UNCONFIRMED_CHECK_GOOGLE")
+        return resource.rsplit("/", 1)[1]
 
     async def request(self, cred, counters, method, path, *, params=None, body=None, media=False):
         # Only this class constructs upstream URLs; callers cannot supply a host.

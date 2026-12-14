@@ -36,6 +36,19 @@ The application binds only to loopback. nginx provides HTTPS. The service has
 restricted filesystem access, a 512 MiB memory ceiling and no Linux capabilities.
 No existing application, container or virtual host needs to be removed or stopped.
 
+## Owner access and optional logging
+
+Use the verified owner's internal user UUID as `HEALTH_ADMIN_USER_ID` in the
+service environment (Swarm uses the server checkout's private `.env`). The
+owner must already have linked their Google account. A missing setting disables
+`/admin` and `/join`. The dashboard reuses the existing Google callback and
+requests profile access only. No separate OAuth client or public port is needed.
+Keep proxy request bodies, OAuth query strings and cookies out of logs.
+
+For create tools, configure the [optional Google scopes](../README.md#google-scopes)
+and reconnect the MCP client requesting `health:read health:write`. Existing
+read sessions need no action. The service creates new SQLite tables at startup.
+
 ## Operations
 
 ```sh

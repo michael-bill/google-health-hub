@@ -12,6 +12,8 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .errors import HealthError
+
 logger = logging.getLogger("health_mcp.usage")
 
 
@@ -37,6 +39,9 @@ class Store:
                     owner TEXT NOT NULL, credentials TEXT NOT NULL, key TEXT NOT NULL,
                     payload TEXT NOT NULL, fetched_at REAL NOT NULL, expires_at REAL NOT NULL,
                     PRIMARY KEY(owner, credentials, key));
+                CREATE TABLE IF NOT EXISTS write_receipts (
+                    owner TEXT NOT NULL, fingerprint TEXT NOT NULL, record_id TEXT,
+                    created_at REAL NOT NULL, PRIMARY KEY(owner, fingerprint));
                 CREATE TABLE IF NOT EXISTS cursors (
                     id TEXT PRIMARY KEY, owner TEXT NOT NULL, credentials TEXT NOT NULL,
                     spec TEXT NOT NULL, expires_at REAL NOT NULL);
@@ -112,6 +117,42 @@ class Store:
             db.execute(
                 "INSERT OR REPLACE INTO cache VALUES(?,?,?,?,?,?)",
                 (owner, credentials, key, json.dumps(payload), now, now + ttl),
+            )
+
+    def reserve_write(self, owner: str, fingerprint: str) -> str | None:
+        """A reservation without an ID may already have reached Google."""
+        with self.connect() as db:
+            db.execute(
+                "DELETE FROM write_receipts WHERE owner=? AND fingerprint=? AND created_at<=?",
+                (owner, fingerprint, time.time() - 86400),
+            )
+            inserted = db.execute(
+                "INSERT OR IGNORE INTO write_receipts(owner,fingerprint,created_at) VALUES(?,?,?)",
+                (owner, fingerprint, time.time()),
+            ).rowcount
+            if inserted:
+                return None
+            record_id = db.execute(
+                "SELECT record_id FROM write_receipts WHERE owner=? AND fingerprint=?",
+                (owner, fingerprint),
+            ).fetchone()[0]
+            if not record_id:
+                raise HealthError("WRITE_UNCONFIRMED_CHECK_GOOGLE")
+            return record_id
+
+    def finish_write(self, owner: str, fingerprint: str, record_id: str | None):
+        with self.connect() as db:
+            db.execute("DELETE FROM cache WHERE owner=?", (owner,))
+            db.execute(
+                "UPDATE write_receipts SET record_id=? WHERE owner=? AND fingerprint=?",
+                (record_id, owner, fingerprint),
+            )
+
+    def release_write(self, owner: str, fingerprint: str):
+        with self.connect() as db:
+            db.execute(
+                "DELETE FROM write_receipts WHERE owner=? AND fingerprint=? AND record_id IS NULL",
+                (owner, fingerprint),
             )
 
     def cursor_put(self, owner: str, credentials: str, spec: dict) -> str:
@@ -211,5 +252,6 @@ class Store:
         since = datetime.fromtimestamp(time.time() - telemetry_days * 86400, UTC).isoformat()
         with self.connect() as db:
             db.execute("DELETE FROM cache WHERE expires_at<?", (time.time(),))
+            db.execute("DELETE FROM write_receipts WHERE created_at<?", (time.time() - 86400,))
             db.execute("DELETE FROM cursors WHERE expires_at<?", (time.time(),))
             db.execute("DELETE FROM usage_events WHERE at<?", (since,))

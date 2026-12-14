@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 
 from .catalog import (
     SHORT_ROLLUP,
+    WRITE_SCOPES,
     build_filter,
     data_type,
     record_id,
@@ -24,6 +25,7 @@ class Caller:
     user_id: str
     credentials: Credentials
     counters: Counters
+    write_scopes: frozenset[str] = frozenset()
 
 
 class HealthService:
@@ -31,11 +33,40 @@ class HealthService:
         self.settings, self.store, self.google = settings, store, google
         self.export_locks = [asyncio.Lock() for _ in range(32)]
         self.semaphore = asyncio.Semaphore(8)
+        self.cache_versions: dict[str, int] = {}
+
+    async def create(self, caller: Caller, name: str, point: dict) -> dict:
+        scope = WRITE_SCOPES[name]
+        if scope not in caller.write_scopes:
+            raise HealthError("WRITE_PERMISSION_REQUIRED_RECONNECT_WITH_HEALTH_WRITE")
+        access = await self.google.access(caller.credentials, caller.counters)
+        if scope not in access.scopes:
+            raise HealthError("GOOGLE_WRITE_SCOPE_REQUIRED")
+        owner = caller.user_id
+        fingerprint = digest(json.dumps([owner, name, point], sort_keys=True))
+        async with self.semaphore:
+            previous = self.store.reserve_write(owner, fingerprint)
+            if previous:
+                return {"status": "already_created", "data_type": name, "record_id": previous}
+            result = None
+            try:
+                result = await self.google.create_point(access, caller.counters, name, point)
+            except HealthError as exc:
+                if exc.code != "WRITE_UNCONFIRMED_CHECK_GOOGLE":
+                    self.store.release_write(owner, fingerprint)
+                raise
+            finally:
+                # In-flight reads must not repopulate the cache with pre-write results.
+                self.cache_versions[owner] = self.cache_versions.get(owner, 0) + 1
+                self.store.finish_write(owner, fingerprint, result)
+        caller.counters.records += 1
+        return {"status": "created", "data_type": name, "record_id": result}
 
     async def upstream(
         self, caller, method, path, *, params=None, body=None, media=False, cache=True
     ):
         fingerprint = caller.credentials.fingerprint()
+        version = self.cache_versions.get(caller.user_id, 0)
         key = digest(json.dumps([method, path, params, body, media], sort_keys=True))
         if cache:
             old = self.store.cache_get(caller.user_id, fingerprint, key)
@@ -53,7 +84,11 @@ class HealthService:
                 media=media,
             )
         now = time.time()
-        if cache and self.settings.cache_seconds > 0:
+        if (
+            cache
+            and self.settings.cache_seconds > 0
+            and version == self.cache_versions.get(caller.user_id, 0)
+        ):
             self.store.cache_put(
                 caller.user_id, fingerprint, key, result, self.settings.cache_seconds
             )

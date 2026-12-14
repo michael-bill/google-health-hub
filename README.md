@@ -1,24 +1,97 @@
 # Google Health MCP
 
-Private, read-only Fitbit access through Google Health API. Python 3.11+, SQLite,
-Streamable HTTP and stdio. Each user supplies their own Google authorization.
+Read Fitbit history and log measurements from an MCP client using the
+[Google Health API](https://developers.google.com/health/data-types). Python 3.11+,
+SQLite, Streamable HTTP and local stdio. This is self-hosted software. Each person
+connects their own Google account.
 
-Two explicit authentication modes are supported. `AUTH_MODE=forwarded` keeps the
-original per-request Google credentials and local stdio workflow. `AUTH_MODE=oauth`
-uses browser login, independent MCP tokens and encrypted server-side Google
-connections. There is no automatic fallback between modes.
+| Goal | Start here |
+| --- | --- |
+| Join an existing server | [Connect a client](#connect-a-client) |
+| Host a server and invite people | [Deployment](deploy/README.md) · [Owner dashboard](#owner-dashboard) |
+| Run a local, read-only instance | [Local setup](#install-and-run-locally-forwarded-mode) |
+| Review permissions and storage | [Security](SECURITY.md) · [Privacy](docs/privacy.html) |
 
-## Features
+## Connect a client
 
-- 37 catalog data types: activity, health measurements, sleep and nutrition.
-- Profile, settings, paired devices and explicit TCX workout/GPS export.
-- Raw and reconciled records, individual records, daily and physical-time rollups.
-- User-bound pagination, aggregation chunking and resumable JSONL exports.
-- SQLite usage analytics and sanitized JSON logs.
-- No Google writes, no tokens in tool arguments/results, no clinical diagnoses.
+If invited, open the private link and select **Настроить подключение**. Copy the
+server URL into a remote MCP client. Start OAuth from that client in the same
+browser. Check the client name and callback before continuing. Choose the
+Google account linked to Fitbit. If a different browser opens, use the fallback
+code on the invitation page in **Invitation key**. Never paste the link or code
+into an agent prompt. On subsequent sign-ins leave the invitation blank.
 
-Coverage means API support, not that every account/device has every measurement.
-The catalog is based on https://developers.google.com/health/data-types.
+For example, add this entry to `mcpServers` in Cursor's `~/.cursor/mcp.json`
+(replace the example URL, preserve any other entries):
+
+```json
+{
+  "mcpServers": {
+    "google_health": { "url": "https://health.example.com/mcp" }
+  }
+}
+```
+
+For Codex, use the [example config](examples/codex-oauth.toml) or run:
+
+```sh
+codex mcp add google_health --url https://health.example.com/mcp --oauth-client-registration dcr
+```
+
+Start with `get_data_status`. An empty `writable_data_types` means read-only.
+For optional logging, register and authorize with both `health:read` and
+`health:write`. For example:
+
+```sh
+codex mcp login google_health --scopes health:read,health:write --oauth-client-registration dcr
+```
+
+Google will request the usual read scopes and four additional write permissions.
+You can decline individual write categories. Tools are discoverable in OAuth
+mode even when the current session cannot use them. A previously registered
+read-only client may need fresh dynamic registration. The legacy forwarded and
+stdio modes only read from Google.
+
+## Logging
+
+Ask for a specific entry, for example “Log 350 ml of water at 13:15 today,
+UTC+3” or “Record my weight of 74.2 kg at 08:00, UTC+3.” A food estimate
+should be confirmed before logging. Check for existing workouts or sleep first.
+
+| Tool | Required input | Google record |
+| --- | --- | --- |
+| `log_weight` | `at`, `kg` | weight |
+| `log_body_fat` | `at`, `percent` (18.2 means 18.2%) | body-fat |
+| `log_water` | `at`, `milliliters` for one drink | hydration-log |
+| `log_meal` | `at`, `food`, `meal_type`, `kcal`, `protein_g`, `fat_g`, `carbs_g` for the whole portion | nutrition-log |
+| `log_workout` | `start`, `end`, `exercise_type` (e.g. RUNNING), optional distance in meters and kcal | exercise |
+| `log_sleep` | `start`, `end` without estimated sleep stages | sleep |
+
+Use ISO timestamps with offsets, e.g. `2026-03-16T08:15:00+03:00`.
+Meals accept BREAKFAST, LUNCH, DINNER or SNACK. Water and meal events use
+one-second intervals. Tools create manual records only. No edit, delete, or
+general-purpose HTTP tool is provided.
+
+A confirmed write returns `created` and a Google record ID. Identical normalized
+requests by the same user within 24 hours return `already_created` or, for
+unconfirmed operations, `WRITE_UNCONFIRMED_CHECK_GOOGLE`. Check the account
+before trying again. A different timestamp or payload is a different request.
+The server never automatically retries a create. Writes invalidate that user's
+response cache. Google may still take time to surface new data.
+
+## Owner dashboard
+
+After initial enrollment, set `HEALTH_ADMIN_USER_ID` to the internal UUID returned
+by `add-user` for the verified owner. Restart the OAuth service, then visit
+`/admin` on your HTTPS origin and sign in with that Google account. Leave the
+setting empty to disable both dashboard and invitation landing page.
+
+Create a link for 15 minutes, one hour or 24 hours. Send it privately. The label
+helps you recognize the invitation. It does not restrict which Google account
+can redeem it. The first successful account binding consumes the invitation.
+Revoke unused links or disable connected guests from the dashboard. Disabling
+revokes their MCP sessions and drops stored Google credentials. It does not
+delete historical exports, cached data or the user's records at Google.
 
 ## Install and run locally (forwarded mode)
 
@@ -87,16 +160,13 @@ Never regenerate it over an existing deployment. Keep an encrypted backup of the
 key ring separate from database backups. Google client credentials remain in the
 server's private OAuth JSON file.
 
-Point the MCP client at `<origin>/mcp` without Google headers. For Codex, see
-`examples/codex-oauth.toml`, or use
-`codex mcp add google_health_remote --url <origin>/mcp --oauth-client-registration dcr`.
-To reconnect, use `codex mcp login google_health_remote --oauth-client-registration dcr`.
+Use the [client instructions](#connect-a-client) with your HTTPS origin.
 The server supports discovery,
 dynamic client registration, authorization code + S256 PKCE, token refresh and
 revocation. It does not fetch Client ID Metadata Documents.
 
 The server displays explicit consent identifying the client and its callback
-before sending the browser to Google. For first-time enrollment, the operator
+before sending the browser to Google. For initial owner enrollment, the operator
 runs `add-user` and privately gives that user the generated invitation key.
 In OAuth mode this key is accepted only during enrollment, never as an HTTP bearer
 credential. First enrollment binds it to the verified Google account. Later
@@ -118,7 +188,7 @@ with a `refresh_token` through a **private pipe**, verifies Google identity and
 stores the encrypted connection. Never pass the token as a command-line argument
 or print that input in an agent-visible terminal.
 
-## Tools
+## Reading and exporting
 
 | Tool | Purpose |
 | --- | --- |
@@ -211,7 +281,8 @@ See `CONTRIBUTING.md`, `SECURITY.md`, and `deploy/README.md`.
 
 ## Google scopes
 
-All use the prefix `https://www.googleapis.com/auth/googlehealth.`:
+In Google Auth Platform → Data Access, declare the scopes used by your installation.
+The seven required read scopes use the prefix `https://www.googleapis.com/auth/googlehealth.`:
 
 ```text
 activity_and_fitness.readonly
@@ -222,6 +293,18 @@ settings.readonly
 nutrition.readonly
 location.readonly
 ```
+
+For OAuth logging, also declare these optional scopes with the same prefix:
+
+```text
+health_metrics_and_measurements.writeonly
+nutrition.writeonly
+activity_and_fitness.writeonly
+sleep.writeonly
+```
+
+See [Google permissions](https://developers.google.com/health/scopes).
+Listing a scope does not update existing grants or complete Google verification.
 
 The documentation/privacy website is published from `docs/` at
 https://michael-bill.github.io/google-health-mcp/.

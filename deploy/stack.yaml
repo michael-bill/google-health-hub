@@ -4,6 +4,7 @@ services:
     image: google-health-mcp:${HEALTH_RELEASE:-2026-11-13}
     environment:
       AUTH_MODE: oauth
+      HEALTH_ADMIN_USER_ID: ${HEALTH_ADMIN_USER_ID:-}
       PUBLIC_BASE_URL: https://${HEALTH_DOMAIN:?Set HEALTH_DOMAIN}
       TOKEN_KEY_FILE: /run/secrets/token-keys.json
       GOOGLE_CLIENT_SECRETS_FILE: /run/secrets/google-client.json
