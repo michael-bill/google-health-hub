@@ -25,6 +25,8 @@ SCOPES = [
 ]
 READ = "health:read"
 WRITE = "health:write"
+DELETE = "health:delete"
+MUTATIONS = {WRITE, DELETE}
 WRITE_SCOPES = {
     name: GOOGLE_SCOPE + category + ".writeonly"
     for category, names in {

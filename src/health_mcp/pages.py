@@ -17,6 +17,7 @@ SECURE_HEADERS = {
 
 STYLE = """
 *{box-sizing:border-box}
+html[lang=ru] [lang=en],html[lang=en] [lang=ru]{display:none}
 body{font:16px/1.5 system-ui,sans-serif;color:#173b33;background:#f3f7f5;margin:0}
 main{width:min(100% - 32px,690px);margin:clamp(20px,7vh,80px) auto}
 header,article,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
@@ -28,10 +29,8 @@ fieldset button{grid-column:1/-1}input,select{min-height:48px}h1,h2{line-height:
 h1{font-size:clamp(27px,6vw,36px);margin:12px 0}
 h2{font-size:21px;margin:32px 0 12px}
 .guide h2,.guide details:first-child{margin-top:0}
-.guide summary,.sign-in summary{font-weight:600;color:#126048}
-.sign-in label{margin-top:12px}
+.guide summary{font-weight:600;color:#126048}
 .invite-option{display:flex;align-items:flex-start;gap:10px;cursor:pointer}
-.invite-option input{flex:none;width:18px;height:18px;min-height:0;margin:3px 0 0;padding:0;accent-color:#126048}
 .guide textarea{display:block;font:inherit;line-height:1.45;resize:vertical;background:#f3f7f5}
 .guide button[data-copy="prompt"]{width:100%;margin:12px 0 8px}
 .guide input[readonly]{display:block}
@@ -49,7 +48,11 @@ button.danger{color:#a63628}strong{overflow-wrap:anywhere}article div{flex:1;min
 """
 
 
-def page(title: str, body: str, status: int = 200, *, script="", lang="en"):
+def hidden(name, value):
+    return f'<input type="hidden" name="{name}" value="{html.escape(value, quote=True)}">'
+
+
+def page(title: str, body: str, status: int = 200, *, script="", lang="en", header="", style=""):
     # Ordinary form POSTs need same-origin referrers to avoid Origin:null.
     headers = {**SECURE_HEADERS, "Referrer-Policy": "same-origin"}
     if script:
@@ -57,12 +60,13 @@ def page(title: str, body: str, status: int = 200, *, script="", lang="en"):
         headers["Content-Security-Policy"] += f"; script-src 'nonce-{nonce}'"
         body += f'<script nonce="{nonce}">{script}</script>'
     heading = html.escape(title)
+    if not header:
+        header = f"<header><span>✳ Google Health MCP</span></header><h1>{heading}</h1>"
     return HTMLResponse(
         f'<!doctype html><html lang="{lang}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>{heading}</title><style>{STYLE}</style></head>"
-        "<body><main><header><span>✳ Google Health MCP</span></header>"
-        f"<h1>{heading}</h1>{body}</main></body></html>",
+        f"<title>{heading}</title><style>{STYLE}{style}</style></head>"
+        f"<body><main>{header}{body}</main></body></html>",
         status_code=status,
         headers=headers,
     )

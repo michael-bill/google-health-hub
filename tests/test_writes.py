@@ -36,11 +36,13 @@ EXAMPLES = {
 }
 
 
-async def connect(oauth, scopes=GOOGLE_WRITES, mcp_scope=WRITE, refresh="write-secret"):
+async def connect(
+    oauth, scopes=GOOGLE_WRITES, choices=("create", "delete"), refresh="write-secret"
+):
     client, _, state = oauth
     state.update(scopes=SCOPES + list(scopes), refresh=refresh)
-    registration = await register(client, scope=mcp_scope)
-    _, code = await authorization_code(client, registration=registration)
+    registration = await register(client)
+    _, code = await authorization_code(client, registration=registration, choices=choices)
     response = await exchange(client, registration, code)
     assert response.status_code == 200
     return registration, response.json()
@@ -62,16 +64,50 @@ async def call(mcp, name, args=None):
 
 
 @pytest.mark.parametrize(
-    "scope,expected", [("health:read", SCOPES), (WRITE, SCOPES + GOOGLE_WRITES)]
+    "scope,choices,expected",
+    [
+        ("health:read", {}, SCOPES),
+        (WRITE, {}, SCOPES),
+        ("health:read", {"create": "yes"}, SCOPES + GOOGLE_WRITES),
+        (WRITE, {"delete": "yes"}, SCOPES + GOOGLE_WRITES),
+    ],
 )
-async def test_google_prompt_matches_mcp_request(oauth, scope, expected):
+async def test_google_prompt_matches_user_choice(oauth, scope, choices, expected):
     client, _, _ = oauth
     reg = await register(client, scope=scope)
     _, rid, csrf = await begin(client, reg)
     redirect = await client.post(
-        "/oauth/consent", headers={"Origin": ORIGIN}, data={"request": rid, "csrf": csrf}
+        "/oauth/consent", headers={"Origin": ORIGIN}, data={"request": rid, "csrf": csrf, **choices}
     )
     assert parse_qs(urlsplit(redirect.headers["location"]).query)["scope"] == [" ".join(expected)]
+
+
+async def test_creation_and_deletion_are_independent_across_clients(oauth):
+    client, _, state = oauth
+    _, create = await connect(oauth, choices=("create",))
+    _, remove = await connect(oauth, choices=("delete",))
+    async with session(client, create) as mcp:
+        status = await call(mcp, "get_data_status")
+        assert status["writable_data_types"] and not status["deletable_data_types"]
+        record = await call(mcp, "log_water", WATER)
+        target = {key: record[key] for key in ("record_id", "data_type")}
+        denied = await mcp.call_tool("preview_delete", target)
+        assert denied.isError and "RECONNECT_AND_ALLOW_DELETE" in str(denied)
+        denied = await mcp.call_tool(
+            "delete_record", {**target, "review_id": "x" * 32, "confirmed": True}
+        )
+        assert denied.isError and "RECONNECT_AND_ALLOW_DELETE" in str(denied)
+    async with session(client, remove) as mcp:
+        status = await call(mcp, "get_data_status")
+        assert status["deletable_data_types"] and not status["writable_data_types"]
+        denied = await mcp.call_tool("log_water", WATER)
+        assert denied.isError and "RECONNECT_AND_ALLOW_CREATE" in str(denied)
+        preview = await call(mcp, "preview_delete", target)
+        result = await call(
+            mcp, "delete_record", {**target, "review_id": preview["review_id"], "confirmed": True}
+        )
+        assert result["status"] == "deleted"
+    assert len(state["writes"]) == len(state["deletes"]) == 1
 
 
 async def test_six_manual_records_and_cache(oauth):
@@ -109,7 +145,7 @@ async def test_six_manual_records_and_cache(oauth):
 
 async def test_grants_are_client_bound_and_refresh_cannot_escalate(oauth):
     client, _, state = oauth
-    reg, read = await connect(oauth, mcp_scope="health:read")
+    reg, read = await connect(oauth, choices=())
     _, limited = await connect(oauth, [WRITE_SCOPES["weight"]], refresh="limited")
     full_reg, full = await connect(oauth, refresh="full")
     assert (
@@ -241,7 +277,7 @@ async def test_delete_requires_same_record_session_and_explicit_confirmation(oau
     client, runtime, state = oauth
     _, tokens = await connect(oauth)
     _, second = await connect(oauth)
-    _, readonly = await connect(oauth, mcp_scope="health:read")
+    _, readonly = await connect(oauth, choices=())
     _, limited = await connect(oauth, [WRITE_SCOPES["weight"]], refresh="limited-session")
     state["scopes"] = SCOPES + GOOGLE_WRITES
     target = {"record_id": "abc123", "data_type": "hydration-log"}
@@ -278,7 +314,9 @@ async def test_no_deleting_another_users_entry(oauth):
     runtime.store.add_user("bob", "bob-key")
     state.update(account="bob-google", refresh="bob-refresh")
     reg = await register(client, scope=WRITE)
-    _, code = await authorization_code(client, invite="bob-key", registration=reg)
+    _, code = await authorization_code(
+        client, invite="bob-key", registration=reg, choices=("delete",)
+    )
     bob = (await exchange(client, reg, code)).json()
     async with session(client, bob) as mcp:
         target = {"record_id": params["record_id"], "data_type": params["data_type"]}

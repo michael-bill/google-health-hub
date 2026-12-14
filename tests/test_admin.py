@@ -1,11 +1,14 @@
 import re
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from oauth_flow import ORIGIN, authorization_code, begin, exchange, google_redirect
 
-from health_mcp.admin import ADMIN_COOKIE, INVITE_COOKIE
+from health_mcp.admin import ADMIN_COOKIE
+from health_mcp.connection_pages import INVITE_COOKIE
 from health_mcp.errors import HealthError
+from health_mcp.google import Counters
 
 HEADERS = {"Origin": ORIGIN}
 
@@ -173,3 +176,44 @@ async def test_admin_requires_owner_google_identity_even_with_mcp_token(oauth):
     assert ADMIN_COOKIE not in client.cookies
     with runtime.store.connect() as db:
         assert db.execute("SELECT COUNT(*) FROM admin_sessions").fetchone()[0] == 0
+
+
+async def test_statistics_require_owner_and_only_show_tool_aggregates(oauth):
+    client, runtime, _ = oauth
+    url = "/admin?view=stats&days=7"
+    store = runtime.store
+    store.event("private-id", "get_sleep", "ok", 200, Counters(google_requests=3, cache_hits=2))
+    store.event("private-id", "query_data", "error", 400, Counters(), "GOOGLE_PERMISSION_DENIED")
+    store.event(None, "transport_auth", "denied", 0, Counters(), "MCP_AUTHENTICATION_REQUIRED")
+    store.event("other-id", "download_export", "ok", 0, Counters())
+    store.event("other-id", "log_water", "ok", 100, Counters())
+    with store.connect() as db:
+        old = (datetime.now(UTC) - timedelta(days=12)).isoformat()
+        db.execute("UPDATE usage_events SET at=? WHERE tool='log_water'", (old,))
+    assert "get_sleep" not in (await client.get(url)).text
+    await authorization_code(client)
+    await sign_in(client)
+    result = await client.get(url)
+    assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
+    assert result.text.count('role="img"') == 7
+    assert "get_sleep" in result.text and "GOOGLE_PERMISSION_DENIED" in result.text
+    assert "300 мс" in result.text
+    assert "<small>Пользователи</small><b>1</b>" in result.text
+    assert "<small>Вызовы</small><b>2</b>" in result.text
+    for private in ("private-id", "other-id", "transport_auth", "download_export", "log_water"):
+        assert private not in result.text
+    assert "log_water" in (await client.get("/admin?view=stats&days=30")).text
+    assert (await client.get("/admin?view=stats&days=90")).text.count('role="img"') == 90
+    assert (await client.get("/admin?view=stats&days=oops")).text.count('role="img"') == 30
+    with store.connect() as db:
+        db.execute("DELETE FROM admin_sessions")
+    assert "get_sleep" not in (await client.get(url)).text
+
+
+async def test_empty_statistics(oauth):
+    client, _, _ = oauth
+    await authorization_code(client)
+    await sign_in(client)
+    result = await client.get("/admin?view=stats")
+    assert "ещё не вызывали" in result.text
+    assert 'role="img"' not in result.text

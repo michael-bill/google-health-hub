@@ -11,7 +11,7 @@ from mcp.types import ToolAnnotations
 from starlette.responses import FileResponse, JSONResponse
 from starlette.types import ASGIApp
 
-from .catalog import CATALOG, GOOGLE_WRITES, SCOPES, WRITE, WRITE_SCOPES
+from .catalog import CATALOG, DELETE, GOOGLE_WRITES, MUTATIONS, SCOPES, WRITE, WRITE_SCOPES
 from .errors import HealthError
 from .google import Counters, Credentials, GoogleClient
 from .service import Caller, HealthService
@@ -53,7 +53,7 @@ class Runtime:
             family = request.scope.get("write_family")
             if family:
                 creds, scopes = self.oauth.repository.writer(uid, family)
-                return Caller(uid, creds, Counters(), scopes, family)
+                return Caller(uid, creds, Counters(), scopes, family, request.scope["permissions"])
             return Caller(uid, self.oauth.repository.credentials(uid), Counters())
         headers = request.headers
         # A remote caller NEVER inherits the owner's refresh token.
@@ -68,15 +68,17 @@ class Runtime:
         )
         return Caller(uid, creds, Counters())
 
-    async def invoke(self, tool, ctx, handler, google_required=True, *, write_type=None):
+    async def invoke(
+        self, tool, ctx, handler, google_required=True, *, write_type=None, operation=WRITE
+    ):
         started = time.monotonic()
         caller = None
         error = None
         outcome = "ok"
         try:
             caller = self.caller(ctx)
-            if write_type and WRITE_SCOPES[write_type] not in caller.write_scopes:
-                raise HealthError("WRITE_PERMISSION_REQUIRED_RECONNECT_WITH_HEALTH_WRITE")
+            if write_type:
+                caller.require(operation, write_type)
             if google_required:
                 await self.service.check_identity(caller)
             result = await handler(caller)
@@ -126,7 +128,8 @@ def make_server(runtime: Runtime) -> FastMCP:
     mcp = FastMCP(
         "google-health",
         instructions=(
-            "For live permissions call get_data_status. For supported queries call list_data_types. "
+            "For live permissions call get_data_status. Check deletable_data_types before deletion. "
+            "For supported queries call list_data_types. "
             "Only call log_* for explicit requests to add entries. Confirm estimated values first. "
             "Before deletion, show preview_delete results and wait for explicit user confirmation. "
             "Check timestamps and units. Do not retry unconfirmed writes or claim success. "
@@ -184,18 +187,23 @@ def make_server(runtime: Runtime) -> FastMCP:
 
     @mcp.tool(annotations=ro)
     async def get_data_status(ctx: Context) -> dict:
-        """Check connectivity and writable_data_types before logging. An empty list means read-only."""
+        """Check writable_data_types for logging and deletable_data_types for removing MCP entries."""
 
         async def run(c):
             access = await runtime.google.access(c.credentials, c.counters)
+
+            def allowed_types(operation):
+                return [
+                    name
+                    for name, scope in WRITE_SCOPES.items()
+                    if c.allows(operation, name) and scope in access.scopes
+                ]
+
             return {
                 "connected": True,
                 "granted_scopes": access.scopes,
-                "writable_data_types": [
-                    name
-                    for name, scope in WRITE_SCOPES.items()
-                    if scope in c.write_scopes and scope in access.scopes
-                ],
+                "writable_data_types": allowed_types(WRITE),
+                "deletable_data_types": allowed_types(DELETE),
                 "configured_scopes": SCOPES + GOOGLE_WRITES if runtime.oauth else SCOPES,
                 "supported_data_types": len(CATALOG),
                 "historical_coverage": "Check the requested type and period with query_data",
@@ -360,8 +368,9 @@ class AuthenticatedApp:
                 if oauth:
                     access = await oauth.load_access_token(token)
                     uid = access.subject if access else None
-                    if access and WRITE in access.scopes:
+                    if access and MUTATIONS.intersection(access.scopes):
                         scope["write_family"] = access.claims["family"]
+                        scope["permissions"] = frozenset(access.scopes)
                 else:
                     uid = self.runtime.store.authenticate(token)
             except UnicodeError:

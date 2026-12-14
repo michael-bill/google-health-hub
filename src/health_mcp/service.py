@@ -9,7 +9,9 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
 from .catalog import (
+    DELETE,
     SHORT_ROLLUP,
+    WRITE,
     WRITE_SCOPES,
     build_filter,
     data_type,
@@ -28,6 +30,18 @@ class Caller:
     counters: Counters
     write_scopes: frozenset[str] = frozenset()
     write_family: str | None = None
+    permissions: frozenset[str] = frozenset()
+
+    def allows(self, operation: str, name: str) -> bool:
+        return operation in self.permissions and WRITE_SCOPES[name] in self.write_scopes
+
+    def require(self, operation: str, name: str) -> None:
+        if not self.allows(operation, name):
+            raise HealthError(
+                "RECONNECT_AND_ALLOW_DELETE"
+                if operation == DELETE
+                else "RECONNECT_AND_ALLOW_CREATE"
+            )
 
 
 class HealthService:
@@ -37,17 +51,16 @@ class HealthService:
         self.semaphore = asyncio.Semaphore(8)
         self.cache_versions: dict[str, int] = {}
 
-    async def write_access(self, caller: Caller, name: str) -> Access:
+    async def write_access(self, caller: Caller, name: str, operation: str) -> Access:
         scope = WRITE_SCOPES[name]
-        if scope not in caller.write_scopes:
-            raise HealthError("WRITE_PERMISSION_REQUIRED_RECONNECT_WITH_HEALTH_WRITE")
+        caller.require(operation, name)
         access = await self.google.access(caller.credentials, caller.counters)
         if scope not in access.scopes:
             raise HealthError("GOOGLE_WRITE_SCOPE_REQUIRED")
         return access
 
     async def create(self, caller: Caller, name: str, point: dict) -> dict:
-        access = await self.write_access(caller, name)
+        access = await self.write_access(caller, name, WRITE)
         owner = caller.user_id
         fingerprint = digest(json.dumps([owner, name, point], sort_keys=True))
         async with self.semaphore:
@@ -84,7 +97,7 @@ class HealthService:
         return digest(json.dumps([caller.write_family, point, confirmation], sort_keys=True))
 
     async def preview_delete(self, caller: Caller, name: str, point_id: str) -> dict:
-        await self.write_access(caller, name)
+        await self.write_access(caller, name, DELETE)
         key, point = await self.deletion_target(caller, name, point_id)
         confirmation = secrets.token_urlsafe(24)
         expires = time.time() + 300
@@ -103,7 +116,7 @@ class HealthService:
 
     async def delete(self, caller: Caller, name: str, point_id: str, review_id: str) -> dict:
         owner = caller.user_id
-        access = await self.write_access(caller, name)
+        access = await self.write_access(caller, name, DELETE)
         key, point = await self.deletion_target(caller, name, point_id)
         async with self.semaphore:
             self.store.reserve_delete(owner, key, self.confirmation_hash(caller, point, review_id))

@@ -2,7 +2,6 @@
 
 import base64
 import hashlib
-import html
 import json
 import re
 import secrets
@@ -28,32 +27,21 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse
 from starlette.routing import Route
 
-from .admin import INVITE_COOKIE, Admin
-from .catalog import GOOGLE_SCOPE, GOOGLE_WRITES, READ, SCOPES, WRITE
+from .admin import Admin
+from .catalog import DELETE, GOOGLE_SCOPE, GOOGLE_WRITES, MUTATIONS, READ, SCOPES, WRITE
+from .connection_pages import INVITE_COOKIE, language
+from .consent import connection_error, consent_page
 from .errors import HealthError
 from .oauth_store import OAuthStore
 from .pages import SECURE_HEADERS, page
 from .store import digest
 
-MCP_SCOPES = [READ, WRITE]
+MCP_SCOPES = [READ, WRITE, DELETE]
 ADMIN_LOGIN = "internal-admin"
 
 
 def challenge(verifier: str) -> str:
     return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-
-
-def connection_error(code: str):
-    help_text = "Restart login from your MCP client."
-    if code in {"INVITATION_EXPIRED_OR_USED", "INVITATION_REQUIRED", "INVITATION_INVALID"}:
-        help_text = (
-            "Restart login from your MCP client. If you have connected before, use the same "
-            "Google account and leave the invitation key empty. New users need a valid invitation."
-        )
-    response = page("Connection not completed", f"<p>{code}</p><p>{help_text}</p>", 400)
-    if code == "INVITATION_EXPIRED_OR_USED":
-        response.delete_cookie(INVITE_COOKIE, secure=True, httponly=True)
-    return response
 
 
 class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken, AccessToken]):
@@ -113,9 +101,12 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             raise AuthorizeError("invalid_request", "S256 PKCE is required")
         requested = set(params.scopes or [READ])
         if READ not in requested or not requested.issubset(MCP_SCOPES):
-            raise AuthorizeError("invalid_scope", "Request health:read with optional health:write")
+            raise AuthorizeError(
+                "invalid_scope", "Request health:read with optional health:write and health:delete"
+            )
         params.resource = self.resource
-        params.scopes = [scope for scope in MCP_SCOPES if scope in requested]
+        # A request alone never authorizes mutations. Only the consent POST sets them.
+        params.scopes = [READ]
         request_id = secrets.token_urlsafe(32)
         self.repository.prune()
         with self.store.connect() as db:
@@ -139,6 +130,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         return dict(row)
 
     async def consent(self, request: Request):
+        lang = language(request)
         try:
             if request.method == "GET":
                 request_id = request.query_params.get("request", "")
@@ -151,46 +143,15 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                         "UPDATE oauth_pending SET csrf_hash=? WHERE id=? AND google_state_hash IS NULL",
                         (digest(csrf), pending["id"]),
                     )
-                asks_write = WRITE in params.scopes
-                write_notice = (
-                    "<p><strong>Read and write access.</strong> This client can log weight, "
-                    "body fat, water, meals, workouts and sleep. It can also delete individual "
-                    "entries logged through this server. Choose which categories to allow at Google.</p>"
-                    if asks_write
-                    else "<p><strong>Read-only access.</strong> To log or delete entries, "
-                    "request <code>health:read health:write</code> in your MCP client and reconnect.</p>"
-                )
-                button = "Allow read and write access" if asks_write else "Allow read-only access"
                 invitation = self.repository.active_invitation(request.cookies.get(INVITE_COOKIE))
-                invite_field = (
-                    '<label class="invite-option"><input type="checkbox" name="use_link" value="yes" checked>'
-                    "<span>Use this browser’s invitation for a new account</span></label>"
-                    if invitation
-                    else ""
+                response = consent_page(
+                    lang,
+                    client.client_name or "MCP",
+                    str(params.redirect_uri),
+                    request_id,
+                    csrf,
+                    has_invite=bool(invitation),
                 )
-                body = (
-                    f"<p>Allow <strong>{html.escape(client.client_name or 'MCP client')}</strong> "
-                    "to access your Fitbit / Google Health data through this server?</p>"
-                    f"<p>The client callback is <code>{html.escape(str(params.redirect_uri))}</code>.</p>"
-                    "<p>This grants access to activity, health measurements, sleep, profile, "
-                    "settings, nutrition and workout routes. Google credentials are encrypted "
-                    "on this server. Health records may be cached and exported.</p>"
-                    f"{write_notice}"
-                    '<form method="post" action="/oauth/consent">'
-                    f'<input type="hidden" name="request" value="{html.escape(request_id)}">'
-                    f'<input type="hidden" name="csrf" value="{csrf}">'
-                    '<section class="sign-in"><strong>Already connected?</strong> '
-                    "Choose the same Google account. No invitation needed."
-                    f"{invite_field}"
-                    "<details><summary>Enter an invitation key manually</summary>"
-                    "<label>Invitation key (first connection only)"
-                    '<input type="password" name="invite" autocomplete="off" maxlength="256"></label>'
-                    "</details></section>"
-                    f'<button type="submit">{button}</button></form>'
-                    "<p>Continue to Google to choose your account and confirm permissions.</p>"
-                    "<p>Close this page to cancel. Only continue if you initiated this connection.</p>"
-                )
-                response = page("Connect Google Health", body)
                 if INVITE_COOKIE in request.cookies and not invitation:
                     response.delete_cookie(INVITE_COOKIE, secure=True, httponly=True)
                 response.set_cookie(
@@ -205,6 +166,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             if request.headers.get("origin") != self.origin:
                 raise HealthError("CONSENT_ORIGIN_INVALID")
             form = await request.form()
+            lang = language(request, form.get("lang"))
             pending = self.pending(str(form.get("request", "")))
             csrf = str(form.get("csrf", ""))
             if (
@@ -227,27 +189,36 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 link = self.repository.active_invitation(request.cookies.get(INVITE_COOKIE))
                 if link:
                     uid = "browser:" + link["id"]
+            # The user selects the effective grant, including for clients that sent
+            # only the default read scope. Return the actual scopes in the token response.
+            params = AuthorizationParams.model_validate_json(pending["params"])
+            params.scopes = [READ]
+            if form.get("create") == "yes":
+                params.scopes.append(WRITE)
+            if form.get("delete") == "yes":
+                params.scopes.append(DELETE)
             google_state, browser, verifier = (secrets.token_urlsafe(32) for _ in range(3))
             with self.store.connect() as db:
                 changed = db.execute(
-                    "UPDATE oauth_pending SET google_state_hash=?,browser_hash=?,encrypted_verifier=?,invite_owner=? "
-                    "WHERE id=? AND google_state_hash IS NULL AND expires_at>?",
+                    "UPDATE oauth_pending SET google_state_hash=?,browser_hash=?,encrypted_verifier=?,invite_owner=?,params=? "
+                    "WHERE id=? AND csrf_hash=? AND google_state_hash IS NULL AND expires_at>?",
                     (
                         digest(google_state),
                         digest(browser),
                         self.repository.vault.seal(verifier, "pending:" + pending["id"]),
                         uid,
+                        params.model_dump_json(),
                         pending["id"],
+                        digest(csrf),
                         time.time(),
                     ),
                 ).rowcount
             if not changed:
                 raise HealthError("AUTHORIZATION_ALREADY_STARTED")
-            params = AuthorizationParams.model_validate_json(pending["params"])
-            scopes = SCOPES + GOOGLE_WRITES if WRITE in params.scopes else SCOPES
-            return self.google_redirect(scopes, google_state, browser, verifier)
+            scopes = SCOPES + GOOGLE_WRITES if MUTATIONS.intersection(params.scopes) else SCOPES
+            return self.google_redirect(scopes, google_state, browser, verifier, lang=lang)
         except HealthError as exc:
-            return connection_error(exc.code)
+            return connection_error(exc.code, lang)
 
     def start_admin_login(self):
         self.repository.prune()
@@ -273,7 +244,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             [GOOGLE_SCOPE + "profile.readonly"], state, browser, verifier, admin=True
         )
 
-    def google_redirect(self, scopes, google_state, browser, verifier, *, admin=False):
+    def google_redirect(self, scopes, google_state, browser, verifier, *, admin=False, lang="ru"):
         url = "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(
             {
                 "client_id": self.settings.client_id,
@@ -283,6 +254,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 "state": google_state,
                 "access_type": "online" if admin else "offline",
                 "prompt": "select_account" if admin else "consent",
+                "hl": lang,
                 "code_challenge_method": "S256",
                 "code_challenge": challenge(verifier),
             }
@@ -346,11 +318,11 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 return response
             params = AuthorizationParams.model_validate_json(row["params"])
             code = secrets.token_urlsafe(32)
-            can_write = WRITE in params.scopes and bool(set(GOOGLE_WRITES).intersection(granted))
+            has_google_write = bool(set(GOOGLE_WRITES).intersection(granted))
             auth_code = AuthorizationCode(
                 code="",
                 client_id=row["client_id"],
-                scopes=MCP_SCOPES if can_write else [READ],
+                scopes=params.scopes if has_google_write else [READ],
                 expires_at=time.time() + 120,
                 code_challenge=params.code_challenge,
                 redirect_uri=params.redirect_uri,
@@ -370,14 +342,10 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 headers=SECURE_HEADERS,
             )
         except HealthError as exc:
-            response = connection_error(exc.code)
+            response = connection_error(exc.code, language(request))
         except Exception:
             # Never expose Google's token response or credential-bearing exceptions.
-            response = page(
-                "Connection not completed",
-                "<p>Google connection failed. Restart login from your MCP client.</p>",
-                400,
-            )
+            response = connection_error("GOOGLE_CONNECTION_FAILED", language(request))
         response.delete_cookie("__Host-health-login", secure=True, httponly=True)
         if response.status_code == 303:
             response.delete_cookie(INVITE_COOKIE, secure=True, httponly=True)
@@ -417,7 +385,9 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 client.client_id,
                 saved.scopes,
                 self.resource,
-                family=digest(authorization_code.code) if WRITE in saved.scopes else None,
+                family=digest(authorization_code.code)
+                if MUTATIONS.intersection(saved.scopes)
+                else None,
             )
         return OAuthToken(**result)
 

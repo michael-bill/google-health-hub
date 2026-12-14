@@ -14,20 +14,23 @@ connects their own Google account.
 
 ## Connect a client
 
-If invited, open the private link and select **Настроить подключение**.
-In Codex or Claude Code, use **Скопировать сообщение**, paste the prepared
-message into chat and follow the agent's instructions. It contains the MCP
-endpoint and a request to check connectivity, without the invitation secret.
+1. **Open your invitation** in the browser you use for sign-in. Select **Set up connection**.
+   If your account is already linked, start with step 2.
+2. **Add the server**. In ChatGPT or another MCP client, paste the server URL
+   ending in `/mcp`, select OAuth and leave the advanced settings at their defaults.
+   In Codex or Claude Code, you can instead paste the prepared message from
+   the invitation page. Keep the invitation link and one-time code private.
+3. **Choose permissions**. Check the client name and return address. Reading
+   is required. **Add entries** and **Delete entries** are independent and off by
+   default. Select **Continue with Google**, sign in with the account linked
+   to Fitbit and approve the categories you want to use.
+4. **Verify the connection** with `get_data_status`. Check `writable_data_types`
+   for additions and `deletable_data_types` for deletions. Reconnect in the
+   same client to change your choices.
 
-For manual setup, expand **Настроить вручную**, copy the server URL into
-your MCP client and start OAuth. Choose dynamic registration (DCR) if prompted.
-In either flow, open the sign-in page in the browser you used for the invitation.
-Check the client name and callback before continuing. Choose the
-Google account linked to Fitbit. If a different browser opens, use the fallback
-code on the invitation page in **Invitation key**. Never paste the link or code
-into an agent prompt. For subsequent sign-ins, choose the same Google account.
-The browser invitation only applies to new accounts. Expired, revoked and
-used links are automatically cleared when the sign-in form opens.
+The page follows your browser's language. Select RU or EN to switch.
+If sign-in opens in another browser, use **Enter an invitation code** for
+the first connection. Returning users can leave it empty.
 
 For example, add this entry to `mcpServers` in Cursor's `~/.cursor/mcp.json`
 (replace the example URL, preserve any other entries):
@@ -46,24 +49,11 @@ For Codex, use the [example config](examples/codex-oauth.toml) or run:
 codex mcp add google_health --url https://health.example.com/mcp --oauth-client-registration dcr
 ```
 
-Start with `get_data_status`. An empty `writable_data_types` means read-only.
-For optional logging, register and authorize with both `health:read` and
-`health:write`. For example:
-
-```sh
-codex mcp login google_health --scopes health:read,health:write --oauth-client-registration dcr
-```
-
-Google will request the usual read scopes and four additional write permissions.
-You can decline individual write categories. Tools are discoverable in OAuth
-mode even when the current session cannot use them. A previously registered
-read-only client may need fresh dynamic registration. The legacy forwarded and
-stdio modes only read from Google.
-
-In ChatGPT, check the plugin's OAuth settings. For logging and deleting entries,
-set the default scopes to `health:read health:write` and reconnect. Verify that
-the consent page shows **Read and write access**. Each client needs its own
-consent. Check `get_data_status` in the client you intend to use.
+Google uses the same write permissions for adding and deleting. The server
+enforces each choice separately, per connection. Declining a Google write
+category disables both actions for that category. MCP clients can list tools
+even when the session lacks permission to use them. Forwarded and local
+stdio connections only support reading.
 
 ## Logging
 
@@ -108,6 +98,8 @@ the deletion. The server verifies the review and confirmation flag but cannot
 verify a conversation between an agent and its user.
 
 ## Owner dashboard
+
+Use **Приглашения** to manage access and **Статистика** for [usage reports](#statistics).
 
 After initial enrollment, set `HEALTH_ADMIN_USER_ID` to the internal UUID returned
 by `add-user` for the verified owner. Restart the OAuth service, then visit
@@ -275,7 +267,10 @@ google-health-mcp prune
 
 Reports include calls/errors/average latency by tool, daily activity, active users,
 per-user counts, upstream requests, cache hits and returned-record counts.
-Global statistics are available only through the operator CLI.
+The owner can also open **Статистика** in `/admin` for a 7, 30 or 90 day
+view of tool usage, including today in UTC. Select a bar to see that day's
+calls and active users. The dashboard excludes transport authentication
+attempts and file downloads. It shows aggregate counts without user IDs.
 
 Usage events contain UTC time, opaque user ID, tool name, outcome, duration,
 fixed error code and counters. The same events are logged as JSON on stderr.

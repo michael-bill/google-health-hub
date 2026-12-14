@@ -111,7 +111,6 @@ async def register(client, **overrides):
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],
             "token_endpoint_auth_method": "none",
-            "scope": "health:read",
             **overrides,
         },
     )
@@ -127,7 +126,7 @@ async def begin(client, registration=None):
             "client_id": registration["client_id"],
             "redirect_uri": REDIRECT,
             "response_type": "code",
-            "scope": registration["scope"],
+            **({"scope": registration["scope"]} if registration.get("scope") else {}),
             "code_challenge": challenge(VERIFIER),
             "code_challenge_method": "S256",
             "state": "client-state",
@@ -139,14 +138,12 @@ async def begin(client, registration=None):
     consent = await client.get(response.headers["location"])
     assert consent.status_code == 200
     assert consent.headers["referrer-policy"] == "same-origin"
-    assert ("Allow read and write access" in consent.text) == (
-        "health:write" in registration["scope"]
-    )
+    assert 'name="create"' in consent.text and 'name="delete"' in consent.text
     csrf = re.search(r'name="csrf" value="([^"]+)"', consent.text)[1]
     return registration, request_id, csrf
 
 
-async def google_redirect(client, invite="alice-mcp", registration=None):
+async def google_redirect(client, invite="alice-mcp", registration=None, *, choices=()):
     registration, request_id, csrf = await begin(client, registration)
     response = await client.post(
         "/oauth/consent",
@@ -155,6 +152,7 @@ async def google_redirect(client, invite="alice-mcp", registration=None):
             "request": request_id,
             "csrf": csrf,
             "invite": invite,
+            **{name: "yes" for name in choices},
         },
     )
     assert response.status_code == 303, response.text
@@ -164,8 +162,8 @@ async def google_redirect(client, invite="alice-mcp", registration=None):
     return registration, params["state"][0]
 
 
-async def authorization_code(client, invite="alice-mcp", registration=None):
-    registration, state = await google_redirect(client, invite, registration)
+async def authorization_code(client, invite="alice-mcp", registration=None, *, choices=()):
+    registration, state = await google_redirect(client, invite, registration, choices=choices)
     response = await client.get(
         "/oauth/google/callback", params={"state": state, "code": "fake-google-code"}
     )

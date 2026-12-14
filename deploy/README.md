@@ -45,9 +45,10 @@ owner must already have linked their Google account. A missing setting disables
 requests profile access only. No separate OAuth client or public port is needed.
 Keep proxy request bodies, OAuth query strings and cookies out of logs.
 
-For create tools, configure the [optional Google scopes](../README.md#google-scopes)
-and reconnect the MCP client requesting `health:read health:write`. Existing
-read sessions need no action. The service creates new SQLite tables at startup.
+Configure the [optional Google scopes](../README.md#google-scopes) to support
+adding and deleting entries. Users choose each permission on the connection
+page. No manual scope entry is needed in the MCP client. The owner dashboard
+also shows aggregate tool usage under **Статистика**.
 
 ## Operations
 

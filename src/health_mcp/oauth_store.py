@@ -8,7 +8,7 @@ import uuid
 
 from mcp.server.auth.provider import AuthorizationCode
 
-from .catalog import GOOGLE_WRITES, WRITE
+from .catalog import GOOGLE_WRITES, MUTATIONS
 from .errors import HealthError
 from .google import Credentials
 from .store import Store, digest
@@ -79,7 +79,7 @@ class OAuthStore:
     ):
         write_family = (
             authorization_code[0]
-            if authorization_code and WRITE in authorization_code[1].scopes
+            if authorization_code and MUTATIONS.intersection(authorization_code[1].scopes)
             else None
         )
         account_hash = digest(account)
@@ -244,7 +244,7 @@ class OAuthStore:
 
     def issue(self, db, uid: str, client_id: str, scopes: list[str], resource: str, family=None):
         family = family or uuid.uuid4().hex
-        if WRITE not in scopes:
+        if not MUTATIONS.intersection(scopes):
             db.execute("DELETE FROM google_write_grants WHERE family=?", (family,))
         access, refresh = secrets.token_urlsafe(48), secrets.token_urlsafe(48)
         for value, kind, lifetime in ((access, "access", 900), (refresh, "refresh", 30 * 86400)):

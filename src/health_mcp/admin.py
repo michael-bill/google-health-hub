@@ -1,7 +1,6 @@
 """Owner-only invitation management, independent of MCP bearer tokens."""
 
 import html
-import json
 import re
 import secrets
 import time
@@ -11,85 +10,15 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse
 from starlette.routing import Route
 
+from . import dashboard
+from .connection_pages import INVITE_COOKIE, connection_page, language
 from .errors import HealthError
-from .pages import SECURE_HEADERS, page
+from .invitations import COPY, connection_guide, copy_field, join_page
+from .pages import SECURE_HEADERS, hidden, page
 from .store import digest
 
 ADMIN_COOKIE = "__Host-health-admin"
-INVITE_COOKIE = "__Host-health-invite"
 LIFETIMES = {"15": "15 минут", "60": "1 час", "1440": "24 часа"}
-COPY = """
-document.querySelectorAll('[data-copy]').forEach(button => {
-  button.onclick = async () => {
-    const field = document.getElementById(button.dataset.copy);
-    try {
-      await navigator.clipboard.writeText(field.value);
-      button.textContent = 'Скопировано';
-    } catch {
-      field.focus();
-      field.select();
-      button.textContent = 'Текст выделен — скопируйте вручную';
-    }
-  };
-});
-"""
-JOIN = """
-const token = location.hash.slice(1);
-history.replaceState(null, '', location.pathname);
-if (/^gh_[a-zA-Z0-9_-]{43}$/.test(token)) {
-  document.getElementById('invite').value = token;
-  document.getElementById('accept').disabled = false;
-} else {
-  document.getElementById('message').textContent = 'Откройте полную ссылку из приглашения ещё раз.';
-}
-"""
-
-
-def hidden(name, value):
-    return f'<input type="hidden" name="{name}" value="{html.escape(value, quote=True)}">'
-
-
-def copy_field(title, value, key):
-    return (
-        f'<label>{title}<input readonly id="{key}" value="{html.escape(value, quote=True)}"></label>'
-        f'<button type="button" class="secondary" data-copy="{key}">Скопировать</button>'
-    )
-
-
-def connection_guide(endpoint: str, token: str) -> str:
-    # Only the public MCP endpoint belongs in the message sent to the agent.
-    prompt = (
-        f"Подключи мне Google Health как удалённый MCP-сервер google_health по адресу {endpoint}. "
-        "Помоги пройти вход через Google и проверь подключение через get_data_status."
-    )
-    cursor = json.dumps({"mcpServers": {"google_health": {"url": endpoint}}})
-    return (
-        '<section class="guide"><h2>Codex или Claude Code</h2>'
-        "<p>Скопируйте сообщение, отправьте его в чат и следуйте подсказкам агента.</p>"
-        f'<textarea id="prompt" aria-label="Сообщение для агента" readonly rows="5">{html.escape(prompt)}</textarea>'
-        '<button type="button" data-copy="prompt">Скопировать сообщение</button>'
-        "<small>В чат отправляйте только это сообщение. Ссылку-приглашение и код оставьте при себе.</small>"
-        "</section>"
-        '<section class="guide"><details><summary>Настроить вручную · Claude, Cursor и другие клиенты</summary>'
-        "<p>Добавьте удалённый MCP-сервер в настройках клиента.</p>"
-        + copy_field("Адрес сервера", endpoint, "endpoint")
-        + "<p><strong>Claude в браузере или на компьютере.</strong> В разделе Customize → Connectors "
-        "добавьте свой коннектор и вставьте адрес сервера.</p>"
-        "<p><strong>Cursor.</strong> Добавьте <code>google_health</code> в раздел "
-        "<code>mcpServers</code> файла <code>~/.cursor/mcp.json</code>. Сохраните остальные подключения.</p>"
-        + copy_field("Пример для пустого файла", cursor, "cursor")
-        + "<p>Запустите вход через OAuth. Если клиент предложит способ регистрации, "
-        "выберите автоматическую регистрацию (DCR).</p></details></section>"
-        '<section class="guide"><h2>Когда откроется вход</h2>'
-        "<p>Откройте страницу входа в этом же браузере. Оставьте <strong>Invitation key</strong> "
-        "пустым, выберите Google-аккаунт с Fitbit и подтвердите доступ. Затем вернитесь в чат.</p>"
-        "<details><summary>Вход открылся в другом браузере?</summary>"
-        "<p>Раскройте <strong>Enter an invitation key manually</strong> на странице Google Health MCP "
-        "и вставьте код в поле <strong>Invitation key</strong>. "
-        "Не отправляйте код агенту.</p>"
-        + copy_field("Одноразовый код", token, "code")
-        + "</details></section>"
-    )
 
 
 def when(ts):
@@ -149,6 +78,12 @@ class Admin:
         session = request.cookies.get(ADMIN_COOKIE, "")
         if request.method == "GET":
             if self.authenticated(session):
+                if request.query_params.get("view") == "stats":
+                    days = request.query_params.get("days", "30")
+                    if days not in dashboard.PERIODS:
+                        days = "30"
+                    report = self.store.stats(int(days), tools_only=True)
+                    return dashboard.stats_page(report, self.logout_form(session))
                 return self.render(session)
             return page(
                 "Управление доступом",
@@ -217,6 +152,13 @@ class Admin:
             lang="ru",
         )
 
+    @staticmethod
+    def logout_form(session):
+        return (
+            f'<form method="post" action="/admin">{hidden("csrf", session_csrf(session))}'
+            '<button class="secondary" name="action" value="logout">Выйти</button></form>'
+        )
+
     def render(self, session, token="", error=""):
         csrf = hidden("csrf", session_csrf(session))
         with self.store.connect() as db:
@@ -226,8 +168,9 @@ class Admin:
                 "ORDER BY i.created_at DESC"
             ).fetchall()
         parts = [
+            dashboard.tabs(stats=False),
             '<div class="line"><p class="muted">Доступ друзей к своим данным</p>'
-            f'<form method="post">{csrf}<button class="secondary" name="action" value="logout">Выйти</button></form></div>'
+            f"{self.logout_form(session)}</div>",
         ]
         if token:
             parts.append(
@@ -260,7 +203,7 @@ class Admin:
             parts.append("<section>Пока нет приглашений</section>")
         for row in rows:
             parts.append(self.card(row, csrf))
-        return page("Приглашения", "".join(parts), script=COPY, lang="ru")
+        return page("Приглашения", "".join(parts), script=COPY, lang="ru", style=dashboard.STYLE)
 
     @staticmethod
     def card(row, csrf):
@@ -288,31 +231,18 @@ class Admin:
 
     async def join(self, request: Request):
         if request.method == "GET":
-            return page(
-                "Приглашение в Google Health MCP",
-                '<section><p id="message">Нажмите кнопку ниже, чтобы получить готовое сообщение '
-                "для агента или инструкцию по ручной настройке.</p><p>"
-                "Сервер хранит токен Google в зашифрованном виде и кеширует ответы. "
-                "Администратор сервера имеет технический доступ к данным.</p>"
-                '<form method="post"><input id="invite" type="hidden" name="invite">'
-                '<button id="accept" disabled>Настроить подключение</button></form></section>',
-                script=JOIN,
-                lang="ru",
-            )
+            return join_page(language(request))
         if request.headers.get("origin") != self.provider.origin:
             return self.denied()
-        token = str((await request.form()).get("invite", ""))
+        form = await request.form()
+        lang = language(request, form.get("lang"))
+        token = str(form.get("invite", ""))
         if not re.fullmatch(r"gh_[a-zA-Z0-9_-]{43}", token):
-            return self.invalid()
+            return self.invalid(lang)
         invitation = self.repository.active_invitation(token)
         if not invitation:
-            return self.invalid()
-        response = page(
-            "Подключите Google Health",
-            connection_guide(self.provider.resource, token),
-            script=COPY,
-            lang="ru",
-        )
+            return self.invalid(lang)
+        response = connection_guide(lang, self.provider.resource, token)
         response.set_cookie(
             INVITE_COOKIE,
             token,
@@ -324,10 +254,12 @@ class Admin:
         return response
 
     @staticmethod
-    def invalid():
-        return page(
+    def invalid(lang):
+        return connection_page(
+            lang,
             "Ссылка недействительна",
-            "<p>Попросите владельца прислать новое приглашение.</p>",
-            400,
-            lang="ru",
+            "Invalid invitation",
+            '<p lang="ru">Попросите владельца прислать новое приглашение.</p>'
+            '<p lang="en">Ask the owner for a new invitation.</p>',
+            status=400,
         )

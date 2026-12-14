@@ -17,7 +17,7 @@ async def test_oauth_end_to_end_sdk_and_encrypted_storage(oauth):
     client, runtime, state = oauth
     discovery = await client.get("/.well-known/oauth-protected-resource/mcp")
     assert discovery.json()["resource"] == ORIGIN + "/mcp"
-    assert discovery.json()["scopes_supported"] == ["health:read", "health:write"]
+    assert discovery.json()["scopes_supported"] == ["health:read", "health:write", "health:delete"]
     challenge = (await client.post("/mcp")).headers["www-authenticate"]
     assert "resource_metadata=" in challenge and "scope=" not in challenge
     registration, code = await authorization_code(client)

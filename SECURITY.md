@@ -31,10 +31,19 @@ registration capacity and in-process rate limiting.
 
 ## Optional writes and invitations
 
-- Writes require a browser-authorized MCP grant with `health:write`, the Google
-  permission originally granted to that session, and matching scope on the
-  current Google access token. Refresh can narrow permissions. OAuth sessions
-  use an additional encrypted Google credential per write-enabled token family.
+- The server asks for explicit user consent on each connection. Reading
+  (`health:read`) is required. Creating (`health:write`) and deleting
+  (`health:delete`) are separate, unchecked options. The server determines
+  the issued scopes from that form and the Google grant. The OAuth response
+  reports the actual scopes, which can differ from the client's initial
+  request, including a request for read access alone. Review the client and
+  callback carefully before granting either option.
+- Mutation tools require the corresponding MCP permission and a matching
+  Google category on both the original and current Google grants. Refresh
+  can only narrow permissions. OAuth sessions use an additional encrypted
+  Google credential per write-enabled token family.
+- The owner-only statistics view aggregates the existing usage log. Access
+  requires the same Google owner session as the invitation dashboard.
 - Six typed create operations are exposed. A hash of the normalized entry,
   owner, receipt time and resulting record ID support duplicate prevention.
   No raw input is stored in this receipt. Distinct or delayed submissions can

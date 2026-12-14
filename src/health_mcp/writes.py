@@ -8,6 +8,7 @@ from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from .catalog import DELETE
 from .errors import HealthError
 
 Timestamp = Annotated[
@@ -199,6 +200,7 @@ def register_writes(mcp: FastMCP, runtime) -> None:
             ctx,
             lambda c: runtime.service.preview_delete(c, data_type, record_id),
             write_type=data_type,
+            operation=DELETE,
         )
 
     @mcp.tool(
@@ -221,4 +223,6 @@ def register_writes(mcp: FastMCP, runtime) -> None:
                 raise HealthError("DELETE_CONFIRMATION_REQUIRED")
             return await runtime.service.delete(caller, data_type, record_id, review_id)
 
-        return await runtime.invoke("delete_record", ctx, run, write_type=data_type)
+        return await runtime.invoke(
+            "delete_record", ctx, run, write_type=data_type, operation=DELETE
+        )

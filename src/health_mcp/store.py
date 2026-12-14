@@ -9,7 +9,7 @@ import sqlite3
 import time
 import uuid
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -284,37 +284,48 @@ class Store:
         logger.info(json.dumps(event, separators=(",", ":")))
         return event
 
-    def stats(self, days: int = 30) -> dict:
-        since = datetime.fromtimestamp(time.time() - days * 86400, UTC).isoformat()
+    def stats(self, days: int = 30, *, tools_only=False) -> dict:
+        now = datetime.now(UTC)
+        since = now - timedelta(days=days)
+        conditions = "at>=? AND at<=?"
+        if tools_only:
+            # Dashboard buckets are UTC calendar days. Ignore HTTP auth and file downloads.
+            since = since.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+            conditions += " AND tool NOT IN ('transport_auth', 'download_export')"
         with self.connect() as db:
+            db.execute("BEGIN")
+
+            bounds = (since.isoformat(), now.isoformat())
 
             def rows(sql):
-                return [dict(r) for r in db.execute(sql, (since,))]
+                return [dict(r) for r in db.execute(sql, bounds)]
 
             return {
                 "days": days,
+                "since": since.date().isoformat(),
                 "by_tool": rows(
-                    """SELECT tool, COUNT(*) calls, SUM(outcome!='ok') errors,
+                    f"""SELECT tool, COUNT(*) calls, SUM(outcome!='ok') errors,
                               ROUND(AVG(duration_ms),1) avg_ms,
                               SUM(google_requests) google_requests,
                               SUM(cache_hits) cache_hits, SUM(records) records
-                       FROM usage_events WHERE at>=?
-                       GROUP BY tool ORDER BY calls DESC"""
+                       FROM usage_events WHERE {conditions}
+                       GROUP BY tool ORDER BY calls DESC, tool"""
                 ),
                 "by_day": rows(
-                    """SELECT substr(at,1,10) day, COUNT(*) calls,
+                    f"""SELECT substr(at,1,10) day, COUNT(*) calls,
                               COUNT(DISTINCT user_id) active_users
-                       FROM usage_events WHERE at>=?
+                       FROM usage_events WHERE {conditions}
                        GROUP BY day ORDER BY day"""
                 ),
                 "by_user": rows(
-                    """SELECT user_id, COUNT(*) calls, MAX(at) last_call
-                       FROM usage_events WHERE at>=? AND user_id IS NOT NULL
+                    f"""SELECT user_id, COUNT(*) calls, MAX(at) last_call
+                       FROM usage_events WHERE {conditions} AND user_id IS NOT NULL
                        GROUP BY user_id ORDER BY calls DESC"""
                 ),
                 "errors": rows(
-                    """SELECT error_code, COUNT(*) count FROM usage_events
-                       WHERE at>=? AND error_code IS NOT NULL GROUP BY error_code"""
+                    f"""SELECT error_code, COUNT(*) count FROM usage_events
+                       WHERE {conditions} AND error_code IS NOT NULL GROUP BY error_code
+                       ORDER BY count DESC, error_code"""
                 ),
             }
 
