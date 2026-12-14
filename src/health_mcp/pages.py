@@ -27,6 +27,11 @@ fieldset{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-it
 fieldset button{grid-column:1/-1}input,select{min-height:48px}h1,h2{line-height:1.15;letter-spacing:-.03em}
 h1{font-size:clamp(27px,6vw,36px);margin:12px 0}
 h2{font-size:21px;margin:32px 0 12px}
+.guide h2,.guide details:first-child{margin-top:0}
+.guide summary{font-weight:600;color:#126048}
+.guide textarea{display:block;font:inherit;line-height:1.45;resize:vertical;background:#f3f7f5}
+.guide button[data-copy="prompt"]{width:100%;margin:12px 0 8px}
+.guide input[readonly]{display:block}
 p{margin:12px 0}small,.muted{color:#526b65}small{display:block;font-size:14px}
 label{font-weight:550;display:block}input,button,select,textarea{font:inherit;padding:11px 14px;border:1px solid #b8cdc5;border-radius:10px}
 summary{cursor:pointer}details{margin-top:16px}input[readonly]{margin-bottom:8px}input,textarea,select{min-width:0;width:100%;margin-top:5px;background:white;color:#173b33}
@@ -36,7 +41,8 @@ button:hover{background:#0b4535}button:disabled{opacity:.5;cursor:default}
 button.secondary{color:#1f5548;background:transparent;border-color:#acc6bb;font-size:14px;padding:7px 12px}
 button.danger{color:#a63628}strong{overflow-wrap:anywhere}article div{flex:1;min-width:135px}
 .ok{background:#e2f5e9;border-color:#add8bd}a{color:#09523d}
-@media(max-width:560px){fieldset{grid-template-columns:1fr}section,fieldset,article{padding:15px}}
+@media(max-width:560px){fieldset{grid-template-columns:1fr}section,fieldset,article{padding:15px}
+.guide textarea{min-height:14em}}
 """
 
 

@@ -14,9 +14,15 @@ connects their own Google account.
 
 ## Connect a client
 
-If invited, open the private link and select **Настроить подключение**. Copy the
-server URL into a remote MCP client. Start OAuth from that client in the same
-browser. Check the client name and callback before continuing. Choose the
+If invited, open the private link and select **Настроить подключение**.
+In Codex or Claude Code, use **Скопировать сообщение**, paste the prepared
+message into chat and follow the agent's instructions. It contains the MCP
+endpoint and a request to check connectivity, without the invitation secret.
+
+For manual setup, expand **Настроить вручную**, copy the server URL into
+your MCP client and start OAuth. Choose dynamic registration (DCR) if prompted.
+In either flow, open the sign-in page in the browser you used for the invitation.
+Check the client name and callback before continuing. Choose the
 Google account linked to Fitbit. If a different browser opens, use the fallback
 code on the invitation page in **Invitation key**. Never paste the link or code
 into an agent prompt. On subsequent sign-ins leave the invitation blank.

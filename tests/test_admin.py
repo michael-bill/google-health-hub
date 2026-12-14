@@ -54,6 +54,9 @@ async def test_guest_login_and_disabling(oauth):
     assert (await client.get("/join")).status_code == 200
     joined = await client.post("/join", headers=HEADERS, data={"invite": token})
     assert joined.status_code == 200
+    prompt = re.search(r'<textarea id="prompt"[^>]*>(.*?)</textarea>', joined.text, re.S)[1]
+    assert ORIGIN + "/mcp" in prompt
+    assert token not in prompt and "/join" not in prompt
     assert client.cookies[INVITE_COOKIE] == token
     assert "HttpOnly" in joined.headers["set-cookie"]
     state.update(account="friend", refresh="guest-refresh")

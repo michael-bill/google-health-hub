@@ -25,7 +25,11 @@ document.querySelectorAll('[data-copy]').forEach(button => {
     try {
       await navigator.clipboard.writeText(field.value);
       button.textContent = 'Скопировано';
-    } catch { field.select(); }
+    } catch {
+      field.focus();
+      field.select();
+      button.textContent = 'Текст выделен — скопируйте вручную';
+    }
   };
 });
 """
@@ -49,6 +53,41 @@ def copy_field(title, value, key):
     return (
         f'<label>{title}<input readonly id="{key}" value="{html.escape(value, quote=True)}"></label>'
         f'<button type="button" class="secondary" data-copy="{key}">Скопировать</button>'
+    )
+
+
+def connection_guide(endpoint: str, token: str) -> str:
+    # Only the public MCP endpoint belongs in the message sent to the agent.
+    prompt = (
+        f"Подключи мне Google Health как удалённый MCP-сервер google_health по адресу {endpoint}. "
+        "Помоги пройти вход через Google и проверь подключение через get_data_status."
+    )
+    cursor = json.dumps({"mcpServers": {"google_health": {"url": endpoint}}})
+    return (
+        '<section class="guide"><h2>Codex или Claude Code</h2>'
+        "<p>Скопируйте сообщение, отправьте его в чат и следуйте подсказкам агента.</p>"
+        f'<textarea id="prompt" aria-label="Сообщение для агента" readonly rows="5">{html.escape(prompt)}</textarea>'
+        '<button type="button" data-copy="prompt">Скопировать сообщение</button>'
+        "<small>В чат отправляйте только это сообщение. Ссылку-приглашение и код оставьте при себе.</small>"
+        "</section>"
+        '<section class="guide"><details><summary>Настроить вручную · Claude, Cursor и другие клиенты</summary>'
+        "<p>Добавьте удалённый MCP-сервер в настройках клиента.</p>"
+        + copy_field("Адрес сервера", endpoint, "endpoint")
+        + "<p><strong>Claude в браузере или на компьютере.</strong> В разделе Customize → Connectors "
+        "добавьте свой коннектор и вставьте адрес сервера.</p>"
+        "<p><strong>Cursor.</strong> Добавьте <code>google_health</code> в раздел "
+        "<code>mcpServers</code> файла <code>~/.cursor/mcp.json</code>. Сохраните остальные подключения.</p>"
+        + copy_field("Пример для пустого файла", cursor, "cursor")
+        + "<p>Запустите вход через OAuth. Если клиент предложит способ регистрации, "
+        "выберите автоматическую регистрацию (DCR).</p></details></section>"
+        '<section class="guide"><h2>Когда откроется вход</h2>'
+        "<p>Откройте страницу входа в этом же браузере. Оставьте <strong>Invitation key</strong> "
+        "пустым, выберите Google-аккаунт с Fitbit и подтвердите доступ. Затем вернитесь в чат.</p>"
+        "<details><summary>Вход открылся в другом браузере?</summary>"
+        "<p>Вставьте код в поле <strong>Invitation key</strong> на странице Google Health MCP. "
+        "Не отправляйте код агенту.</p>"
+        + copy_field("Одноразовый код", token, "code")
+        + "</details></section>"
     )
 
 
@@ -250,7 +289,8 @@ class Admin:
         if request.method == "GET":
             return page(
                 "Приглашение в Google Health MCP",
-                '<section><p id="message">Подключите свой аккаунт Google Health к своему помощнику. '
+                '<section><p id="message">Нажмите кнопку ниже, чтобы получить готовое сообщение '
+                "для агента или инструкцию по ручной настройке.</p><p>"
                 "Сервер хранит токен Google в зашифрованном виде и кеширует ответы. "
                 "Администратор сервера имеет технический доступ к данным.</p>"
                 '<form method="post"><input id="invite" type="hidden" name="invite">'
@@ -268,24 +308,8 @@ class Admin:
         except HealthError:
             return self.invalid()
         response = page(
-            "Подключите свой клиент",
-            "<section><p>1. Добавьте удалённый MCP-сервер в настройках своего клиента.</p>"
-            + copy_field("Адрес MCP", self.provider.resource, "endpoint")
-            + "<details><summary>Настройка Cursor</summary>"
-            + "<p>Добавьте сервер в <code>~/.cursor/mcp.json</code>. Сохраните остальные подключения.</p>"
-            + copy_field(
-                "Пример для пустого файла",
-                json.dumps({"mcpServers": {"google_health": {"url": self.provider.resource}}}),
-                "cursor",
-            )
-            + "</details>"
-            + "<p>2. Запустите вход через OAuth. Откройте страницу входа в этом же браузере. "
-            "Оставьте Invitation key пустым и выберите Google-аккаунт с Fitbit.</p>"
-            "<p>3. Подтвердите доступ и вернитесь к своему помощнику. Для проверки попросите вызвать get_data_status.</p>"
-            "<details><summary>Вход открылся в другом браузере?</summary>"
-            "<p>Вставьте код только в поле Invitation key на странице этого сервера. Не отправляйте его в чат.</p>"
-            + copy_field("Одноразовый код", token, "code")
-            + "</details></section>",
+            "Подключите Google Health",
+            connection_guide(self.provider.resource, token),
             script=COPY,
             lang="ru",
         )
