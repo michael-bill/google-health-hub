@@ -72,6 +72,19 @@ class OAuthStore:
                 ) AND NOT EXISTS (SELECT 1 FROM oauth_codes c WHERE c.hash=w.family)
             """)
 
+    def enroll_dashboard(
+        self, account: str, refresh: str | None, scopes: list[str], invitation: str
+    ):
+        """Link a new guest without ever replacing a returning user's MCP credentials."""
+        if not invitation.startswith("invite:"):
+            raise HealthError("INVITATION_INVALID")
+        try:
+            self.save_connection(account, refresh, scopes, invitation)
+        except HealthError as exc:
+            if exc.code != "ACCOUNT_ALREADY_LINKED_LEAVE_INVITATION_EMPTY":
+                raise
+            # The verified account can already sign in. Leave this link available.
+
     def save_connection(
         self,
         account: str,
@@ -96,7 +109,11 @@ class OAuthStore:
                 raise HealthError("GOOGLE_REFRESH_TOKEN_MISSING_RECONNECT")
             if refresh:
                 encrypted = self.vault.seal(refresh, context)
-            elif old and old["client_id"] == self.client_id:
+            elif (
+                old
+                and old["client_id"] == self.client_id
+                and set(scopes).issubset(json.loads(old["scopes"]))
+            ):
                 encrypted = old["encrypted_refresh"]
             else:
                 raise HealthError("GOOGLE_REFRESH_TOKEN_MISSING_RECONNECT")

@@ -14,7 +14,8 @@ dependencies = [
   "httpx>=0.28,<0.29",
   "python-dotenv>=1.2,<2",
   "uvicorn>=0.31,<1",
-  "cryptography>=47,<51",
+  "cryptography>=50.0.2,<51",
+  "certifi>=2026.10.18",
 ]
 
 [project.optional-dependencies]
@@ -31,6 +32,7 @@ namespaces = false
 
 [tool.setuptools.package-data]
 "health_hub.core" = ["catalog.json"]
+"health_hub.web" = ["*.css"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

@@ -11,18 +11,17 @@ CATALOG = {
     r["name"]: r for r in json.loads(files(__package__).joinpath("catalog.json").read_text())
 }
 GOOGLE_SCOPE = "https://www.googleapis.com/auth/googlehealth."
-SCOPES = [
-    GOOGLE_SCOPE + s + ".readonly"
-    for s in (
+DASHBOARD_SCOPES = [
+    GOOGLE_SCOPE + category + ".readonly"
+    for category in (
         "activity_and_fitness",
         "health_metrics_and_measurements",
         "sleep",
         "profile",
-        "settings",
         "nutrition",
-        "location",
     )
 ]
+SCOPES = [*DASHBOARD_SCOPES, GOOGLE_SCOPE + "settings.readonly", GOOGLE_SCOPE + "location.readonly"]
 READ = "health:read"
 WRITE = "health:write"
 DELETE = "health:delete"

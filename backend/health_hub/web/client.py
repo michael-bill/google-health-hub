@@ -53,13 +53,20 @@ def client_routes(runtime: Runtime):
             return error("ORIGIN_REQUIRED", 403)
         return sessions.sign_out(repository, request.cookies.get(sessions.COOKIE, ""))
 
+    def signed_out():
+        return JSONResponse(
+            {"error": "SIGN_IN_REQUIRED", "invitations": bool(provider.admin.owner)},
+            401,
+            headers=SECURE_HEADERS,
+        )
+
     async def summary(request: Request):
         if request.headers.get("x-health-hub") != "web":
             return error("WEB_REQUEST_REQUIRED", 403)
         session = request.cookies.get(sessions.COOKIE, "")
         uid = sessions.owner(repository, session)
         if not uid:
-            return error("SIGN_IN_REQUIRED", 401)
+            return signed_out()
         try:
             last = date.fromisoformat(request.query_params["date"])
             days = int(request.query_params["days"])
@@ -73,7 +80,7 @@ def client_routes(runtime: Runtime):
         except HealthError:
             return error("GOOGLE_UNAVAILABLE", 502)
         if sessions.owner(repository, session) != uid:
-            return error("SIGN_IN_REQUIRED", 401)
+            return signed_out()
         return JSONResponse(data, headers=SECURE_HEADERS)
 
     return [

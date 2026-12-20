@@ -1,9 +1,9 @@
-"""An invitation stays in the browser. The agent only receives a public endpoint."""
+"""Invitation handoff and a public MCP setup guide."""
 
 import json
 from html import escape
 
-from .connection_pages import connection_page, text
+from .connection_pages import badge, connection_page, icon, text
 from .pages import hidden
 
 COPY = """
@@ -23,8 +23,8 @@ document.querySelectorAll('[data-copy]').forEach(button => {
       field.select();
     }
     const ru = document.documentElement.lang === 'ru';
-    button.textContent = copied ? (ru ? 'Скопировано' : 'Copied')
-      : (ru ? 'Текст выделен — скопируйте вручную' : 'Selected — copy manually');
+    button.textContent = copied ? (ru ? 'Готово' : 'Copied')
+      : (ru ? 'Скопируй вручную' : 'Copy manually');
     clearTimeout(reset);
     reset = setTimeout(restore, 2000);
   };
@@ -36,55 +36,89 @@ const token = location.hash.slice(1);
 history.replaceState(null, '', location.pathname);
 if (/^gh_[a-zA-Z0-9_-]{43}$/.test(token)) {
   document.getElementById('invite').value = token;
-  document.getElementById('accept').disabled = false;
-} else {
-  document.getElementById('missing').hidden = false;
+  document.getElementById('manual').hidden = true;
 }
 """
 
 PROMPT = """
 const promptField = document.getElementById('prompt');
-for (const button of languages) {
-  button.addEventListener('click', () => {
-    promptField.value = promptField.dataset[button.dataset.lang];
-  });
-}
+document.addEventListener('site-language-change', () => {
+  promptField.value = promptField.dataset[document.documentElement.lang];
+});
 """
 
 
 def copy_field(title, value, key):
     return (
-        f'<label>{title}<input readonly id="{key}" value="{escape(value, quote=True)}"></label>'
-        f'<button type="button" class="secondary" data-copy="{key}">{text("Скопировать", "Copy")}</button>'
+        f'<div class="copy-field"><label for="{key}">{title}</label>'
+        f'<div><input readonly id="{key}" value="{escape(value, quote=True)}">'
+        f'<button type="button" class="copy" aria-live="polite" data-copy="{key}">'
+        f"{icon('copy', 17)}{text('Скопировать', 'Copy')}</button></div></div>"
     )
 
 
-def join_page(lang):
+def join_page(lang, *, web):
+    web_option = ""
+    if web:
+        web_option = (
+            f'<div class="choice">{badge("activity")}<h2>{text("Личный кабинет", "Personal dashboard")}</h2>'
+            "<p>"
+            + text(
+                "Кабинет покажет активность, сон, питание и показатели здоровья. "
+                "При входе разреши чтение этих данных и профиля.",
+                "Explore activity, workouts, sleep, nutrition and health metrics. "
+                "Allow Google Health Hub to read those categories and your profile.",
+            )
+            + "</p>"
+            '<button class="cta" name="action" value="web">'
+            + text("Войти через Google", "Sign in with Google")
+            + icon("arrow")
+            + "</button></div>"
+        )
+    mcp_class = "secondary" if web else ""
     body = (
-        "<section><p>"
+        '<p class="lead">'
         + text(
-            "Подключите своего ИИ-ассистента к Google Health. Вы сами выбираете права доступа.",
-            "Connect your assistant to Google Health. You choose the permissions.",
+            "Используй аккаунт Google, к которому привязан Fitbit.",
+            "Choose the Google account linked to Fitbit.",
         )
-        + "</p><p>"
-        + text(
-            "Сервер шифрует токен Google и кеширует ответы. У администратора есть технический доступ к данным.",
-            "The server encrypts the Google token and caches responses. The operator has technical access to data.",
-        )
-        + '</p><p id="missing" hidden>'
-        + text("Откройте полную ссылку из приглашения.", "Open the full invitation link.")
-        + '</p><form method="post"><input id="invite" type="hidden" name="invite">'
+        + '</p><form method="post" action="/join">'
         + hidden("lang", lang)
-        + '<button id="accept" class="cta" disabled>'
-        + text("Настроить подключение", "Set up connection")
-        + "</button></form></section>"
+        + '<label id="manual">'
+        + text("Одноразовый код", "One-time code")
+        + '<input id="invite" type="password" name="invite" pattern="gh_[a-zA-Z0-9_\\-]{43}" '
+        'required autocomplete="off" maxlength="46" placeholder="gh_…">'
+        "<small>"
+        + text(
+            "Код находится после # в ссылке от владельца сервера.",
+            "Use the code after # in the invitation link from the server owner.",
+        )
+        + "</small></label>"
+        '<section class="choices">'
+        + web_option
+        + f'<div class="choice">{badge("mcp", "purple")}<h2>{text("ИИ-ассистент", "AI assistant")}</h2>'
+        "<p>"
+        + text(
+            "Подключи ChatGPT, Codex или другой клиент. Права выберешь перед входом.",
+            "Connect ChatGPT, Codex or another client. Choose permissions before signing in.",
+        )
+        + f'</p><button class="cta {mcp_class}" name="action" value="mcp">'
+        + text("Настроить MCP", "Set up MCP")
+        + icon("arrow")
+        + "</button></div></section></form>"
+        f'<div class="notice">{icon("shield")}<small>'
+        + text(
+            "Сервер хранит зашифрованный токен Google и кеширует ответы. У владельца сервера есть технический доступ к данным.",
+            "The server stores an encrypted Google token and caches responses. The server operator has technical access to the data.",
+        )
+        + "</small></div>"
     )
     return connection_page(
         lang, "Приглашение в Google Health Hub", "Google Health Hub invitation", body, script=JOIN
     )
 
 
-def connection_guide(lang: str, endpoint: str, token: str):
+def connection_guide(lang: str, endpoint: str, token: str = ""):
     prompts = {
         "ru": f"Подключи Google Health как удалённый MCP-сервер google_health по адресу {endpoint}. "
         "Помоги пройти вход через Google и проверь подключение через get_data_status.",
@@ -92,55 +126,90 @@ def connection_guide(lang: str, endpoint: str, token: str):
         "Help me sign in with Google and verify the connection with get_data_status.",
     }
     cursor = json.dumps({"mcpServers": {"google_health": {"url": endpoint}}})
-    body = (
-        '<section class="guide"><h2>'
-        + text("Codex или Claude Code", "Codex or Claude Code")
-        + "</h2><p>"
-        + text(
-            "Скопируйте сообщение и отправьте его агенту.",
-            "Copy this message into your agent chat.",
+    if token:
+        intro = (
+            f'<div class="notice success">{icon("check")}<div>'
+            + text(
+                "Приглашение принято в этом браузере. Заверши вход до истечения ссылки.",
+                "Invitation saved in this browser. Sign in before the link expires.",
+            )
+            + "</div></div>"
         )
-        + '</p><textarea id="prompt" aria-label="MCP" readonly rows="5" '
+        code = (
+            "<details><summary>"
+            + text("Вход открылся в другом браузере?", "Sign-in opened in another browser?")
+            + "</summary><p>"
+            + text(
+                "На странице доступа раскрой «Ввести код приглашения» и вставь этот код. Не отправляй его ассистенту.",
+                "On the permissions page, select “Enter an invitation code” and paste this code. Keep it out of assistant chats.",
+            )
+            + "</p>"
+            + copy_field(text("Одноразовый код", "One-time code"), token, "code")
+            + "</details>"
+        )
+    else:
+        intro = (
+            '<p class="lead">'
+            + text(
+                "Выбери свой клиент и подключи к нему Google Health. Для первого входа понадобится приглашение владельца.",
+                "Choose a client and connect Google Health. Ask the owner for an invitation before your first sign-in.",
+            )
+            + "</p>"
+        )
+        code = ""
+    body = (
+        intro
+        + '<section class="guide"><div class="card-title">'
+        + badge("mcp", "purple")
+        + "<h2>"
+        + text("Добавь сервер", "Add the server")
+        + "</h2></div>"
+        + copy_field(text("Адрес сервера", "Server URL"), endpoint, "endpoint")
+        + "<details open><summary>ChatGPT</summary><p>"
+        + text(
+            "В настройках приложений создай подключение MCP. Вставь адрес сервера и выбери OAuth. Дополнительные поля можно оставить пустыми.",
+            "In app settings, create an MCP connection. Paste the server URL and choose OAuth. Leave optional fields blank.",
+        )
+        + "</p></details>"
+        "<details><summary>Codex "
+        + text("или", "or")
+        + " Claude Code</summary><p>"
+        + text(
+            "Скопируй сообщение и отправь его агенту.", "Copy this message into your agent chat."
+        )
+        + '</p><textarea id="prompt" aria-label="MCP" readonly rows="4" '
         + f'data-en="{escape(prompts["en"])}" data-ru="{escape(prompts["ru"])}">{escape(prompts[lang])}</textarea>'
-        + '<button type="button" class="cta" data-copy="prompt">'
-        + text("Скопировать", "Copy")
+        + '<button type="button" class="secondary" data-copy="prompt">'
+        + icon("copy", 17)
+        + text("Скопировать сообщение", "Copy message")
         + "</button>"
         + "<small>"
         + text(
-            "Ссылку-приглашение и код оставьте при себе.",
+            "Не отправляй агенту ссылку или код приглашения.",
             "Keep the invitation link and code private.",
         )
-        + '</small></section><section class="guide"><details><summary>'
-        + text("ChatGPT, Cursor и ручная настройка", "ChatGPT, Cursor and manual setup")
-        + "</summary><p>"
-        + text(
-            "Добавьте сервер в клиент, вставьте адрес и выберите OAuth. Остальные настройки оставьте как есть.",
-            "Add a server in your client, paste the address and choose OAuth. Leave other settings at their defaults.",
-        )
-        + "</p>"
-        + copy_field(text("Адрес сервера", "Server URL"), endpoint, "endpoint")
-        + "<p>Cursor · <code>~/.cursor/mcp.json</code></p>"
+        + "</small></details>"
+        "<details><summary>Cursor</summary><p><code>~/.cursor/mcp.json</code></p>"
         + copy_field(
             text("Пример для пустого файла", "Example for an empty file"), cursor, "cursor"
         )
-        + '</details></section><section class="guide"><h2>'
-        + text("Вход в Google", "Google sign-in")
-        + "</h2><p>"
+        + '</details></section><section class="guide"><div class="card-title">'
+        + badge("shield", "mint")
+        + "<h2>"
+        + text("Выбери права", "Choose permissions")
+        + "</h2></div>"
+        "<p>"
         + text(
-            "В этом же браузере выберите нужные права, затем войдите в аккаунт Google с Fitbit. Вернитесь в чат.",
-            "In this browser, choose permissions and sign in with the Google account linked to Fitbit. Return to your chat.",
-        )
-        + "</p><details><summary>"
-        + text("Вход открылся в другом браузере?", "Sign-in opened in a different browser?")
-        + "</summary><p>"
-        + text(
-            "Раскройте «Ввести код приглашения» на странице доступа и вставьте код. Не отправляйте его агенту.",
-            "Select “Enter an invitation code” on the permissions page and paste this code. Never send it to the agent.",
+            "Проверь название клиента и адрес возврата. Чтение обязательно, добавление и удаление записей можно разрешить по отдельности. Войди через Google с аккаунтом Fitbit.",
+            "Check the client and return address. Reading is required. Adding and deleting are optional. Sign in with the Google account linked to Fitbit.",
         )
         + "</p>"
-        + copy_field(text("Одноразовый код", "One-time code"), token, "code")
-        + "</details></section>"
+        + code
+        + '<p class="note">'
+        + text(
+            "После входа попроси ассистента проверить подключение через ",
+            "After sign-in, ask the assistant to check the connection with ",
+        )
+        + "<code>get_data_status</code>.</p></section>"
     )
-    return connection_page(
-        lang, "Подключите Google Health", "Connect Google Health", body, script=COPY + PROMPT
-    )
+    return connection_page(lang, "Подключить MCP", "Connect MCP", body, script=COPY + PROMPT)

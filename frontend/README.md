@@ -24,7 +24,8 @@ the source.
 
 The Docker build includes the dashboard. For a Python installation, point
 `HEALTH_WEB_DIR` to the absolute path of the built `frontend/dist` directory.
-See [Deployment](../deploy/README.md). Sign in at `/app/` with an account
-already connected through MCP. Keep secrets out of the frontend environment
+See [Deployment](../deploy/README.md). Open an invitation from the server owner to
+connect Google directly or use `/app/` for an already linked account.
+The independent MCP setup guide is at `/connect`. Keep secrets out of the frontend environment
 and bundle. The dashboard never accepts MCP tokens, upstream credentials
 or user IDs from the browser.

@@ -2,9 +2,12 @@ import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
+import httpx
 import pytest
 from oauth_flow import ORIGIN, authorization_code, begin, exchange, google_redirect
 
+from health_hub.auth import sessions
+from health_hub.core.catalog import DASHBOARD_SCOPES, SCOPES
 from health_hub.core.errors import HealthError
 from health_hub.core.google import Counters
 from health_hub.web.admin import ADMIN_COOKIE
@@ -242,3 +245,137 @@ async def test_language_is_shared_across_home_and_admin(oauth):
     denied = await client.post("/admin", headers=HEADERS, data={"action": "create"})
     assert denied.status_code == 403
     assert "<title>Action unavailable</title>" in denied.text
+
+
+@pytest.fixture
+async def friend(oauth):
+    _, _, state = oauth
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=state["app"]), base_url=ORIGIN
+    ) as client:
+        yield client
+
+
+async def start_dashboard(client, token):
+    response = await client.post(
+        "/join", headers=HEADERS, data={"action": "web", "invite": token, "lang": "ru"}
+    )
+    assert response.status_code == 303
+    assert token not in response.headers["location"]
+    params = parse_qs(urlsplit(response.headers["location"]).query)
+    assert params["access_type"] == ["offline"] and params["hl"] == ["ru"]
+    assert set(params["prompt"][0].split()) == {"select_account", "consent"}
+    assert params["code_challenge_method"] == ["S256"]
+    assert params["redirect_uri"] == [ORIGIN + "/oauth/google/callback"]
+    assert params["scope"] == [" ".join(DASHBOARD_SCOPES)]
+    assert {s.split(".")[-2] for s in DASHBOARD_SCOPES} == {
+        "activity_and_fitness",
+        "sleep",
+        "profile",
+        "nutrition",
+        "health_metrics_and_measurements",
+    }
+    assert all(s.endswith(".readonly") for s in DASHBOARD_SCOPES)
+    return params["state"][0]
+
+
+async def test_guest_can_join_dashboard_before_connecting_mcp(oauth, friend):
+    owner, runtime, state = oauth
+    token, fields = await invite(oauth)
+    assert 'value="web"' in (await friend.get("/join")).text
+    assert (await friend.post("/join", data={"action": "web", "invite": token})).status_code == 403
+    assert (await friend.post("/join", headers=HEADERS, data={"action": "web"})).status_code == 400
+    state.update(account="friend", refresh="guest-refresh", scopes=DASHBOARD_SCOPES)
+    pending = await start_dashboard(friend, token)
+    with runtime.store.connect() as db:
+        before = db.execute("SELECT COUNT(*) FROM oauth_codes").fetchone()[0]
+        assert token not in "\n".join(db.iterdump())
+    assert (await callback(owner, pending)).status_code == 400
+    result = await callback(friend, pending)
+    assert result.status_code == 303 and result.headers["location"] == "/app/"
+    assert ADMIN_COOKIE not in friend.cookies and INVITE_COOKIE not in friend.cookies
+    uid = sessions.owner(runtime.oauth.repository, friend.cookies[sessions.COOKIE])
+    assert uid and uid != runtime.settings.admin_user_id
+    assert runtime.oauth.repository.credentials(uid).refresh_token == "guest-refresh"
+    with runtime.store.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM oauth_codes").fetchone()[0] == before
+        assert (
+            db.execute("SELECT COUNT(*) FROM oauth_grants WHERE owner=?", (uid,)).fetchone()[0] == 0
+        )
+        assert (
+            db.execute("SELECT COUNT(*) FROM google_write_grants WHERE owner=?", (uid,)).fetchone()[
+                0
+            ]
+            == 0
+        )
+        assert (
+            db.execute("SELECT member FROM invitations WHERE id=?", (fields["id"],)).fetchone()[0]
+            == uid
+        )
+    assert (await callback(friend, pending)).status_code == 400
+    assert (
+        await friend.post("/join", headers=HEADERS, data={"invite": token, "action": "web"})
+    ).status_code == 400
+    assert "Создать приглашение" not in (await friend.get("/admin")).text
+    assert (await friend.post("/mcp", json={})).status_code == 401
+    url = "/api/v1/summary?date=2026-03-16&days=7"
+    assert (await friend.get(url, headers={"X-Health-Hub": "web"})).status_code == 200
+    # Later MCP consent must be explicit, using the same account and no second invitation.
+    state.update(scopes=SCOPES, refresh="guest-full-read")
+    reg, code = await authorization_code(friend, invite="")
+    tokens = (await exchange(friend, reg, code)).json()
+    access = await runtime.oauth.load_access_token(tokens["access_token"])
+    assert access.subject == uid and tokens["scope"] == "health:read"
+    assert (
+        await owner.post("/admin", headers=HEADERS, data={**fields, "action": "disable"})
+    ).status_code == 303
+    assert (await friend.get(url, headers={"X-Health-Hub": "web"})).status_code == 401
+    assert await runtime.oauth.load_access_token(tokens["access_token"]) is None
+
+
+@pytest.mark.parametrize(
+    "reason", ["expired", "revoked", "partial", "missing-refresh", "declined", "used"]
+)
+async def test_web_join_checks_invitation_and_grants_at_callback(oauth, friend, reason):
+    owner, runtime, state = oauth
+    token, fields = await invite(oauth)
+    pending = await start_dashboard(friend, token)
+    state.update(account="friend", refresh="guest-refresh", scopes=DASHBOARD_SCOPES)
+    if reason == "expired":
+        with runtime.store.connect() as db:
+            db.execute("UPDATE invitations SET expires_at=0")
+    elif reason == "revoked":
+        await owner.post("/admin", headers=HEADERS, data={**fields, "action": "revoke"})
+    elif reason == "partial":
+        state["scopes"] = DASHBOARD_SCOPES[:-1]
+    elif reason == "missing-refresh":
+        state["refresh"] = None
+    elif reason == "used":
+        runtime.oauth.repository.save_connection(
+            "other", "other-refresh", SCOPES, runtime.oauth.repository.invitation(token)
+        )
+    if reason == "declined":
+        response = await friend.get(
+            "/oauth/google/callback", params={"state": pending, "error": "access_denied"}
+        )
+    else:
+        response = await callback(friend, pending)
+    assert response.status_code == 400 and sessions.COOKIE not in friend.cookies
+    assert token not in response.text and "guest-refresh" not in response.text
+    with runtime.store.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM users").fetchone()[0] == (
+            2 if reason == "used" else 1
+        )
+    if reason in ("partial", "missing-refresh", "declined"):
+        assert runtime.oauth.repository.active_invitation(token)
+
+
+async def test_web_join_does_not_replace_an_existing_mcp_connection(oauth, friend):
+    _, runtime, state = oauth
+    token, _ = await invite(oauth)
+    existing = runtime.oauth.repository.credentials(runtime.settings.admin_user_id)
+    state.update(refresh="new-narrower-token", scopes=DASHBOARD_SCOPES)
+    result = await callback(friend, await start_dashboard(friend, token))
+    assert result.status_code == 303
+    assert runtime.oauth.repository.credentials(runtime.settings.admin_user_id) == existing
+    assert runtime.oauth.repository.active_invitation(token)

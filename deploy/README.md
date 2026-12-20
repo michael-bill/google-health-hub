@@ -7,7 +7,7 @@ separate Node.js stage. The runtime serves the compiled client at `/app/`
 in OAuth mode. For a non-Docker installation, build the
 [frontend](../frontend/README.md) and set `HEALTH_WEB_DIR` to the absolute
 path of its dist directory. Unset the variable to disable web routes.
-Pass `/app/`, `/app/assets/`, `/app/login`, `/app/logout` and `/api/v1/summary`
+Pass `/connect`, `/join`, `/app/`, `/app/assets/`, `/app/login`, `/app/logout` and `/api/v1/summary`
 through the existing HTTPS proxy. Keep the existing Google callback URL.
 
 The primary server deployment uses Python 3.11+, systemd and an existing nginx.
@@ -51,8 +51,10 @@ No existing application, container or virtual host needs to be removed or stoppe
 Use the verified owner's internal user UUID as `HEALTH_ADMIN_USER_ID` in the
 service environment (Swarm uses the server checkout's private `.env`). The
 owner must already have linked their Google account. A missing setting disables
-`/admin` and `/join`. The dashboard reuses the existing Google callback and
-requests profile access only. No separate OAuth client or public port is needed.
+`/admin` and `/join`. Owner sign-in uses the existing Google callback and
+requests profile access only. With the dashboard enabled, a guest can use
+an invitation to link their own Google account in the browser. The browser
+only requests the five read categories listed in the [scope guide](../README.md#google-scopes). No separate OAuth client or public port is needed.
 Keep proxy request bodies, OAuth query strings and cookies out of logs.
 
 Configure the [optional Google scopes](../README.md#google-scopes) to support

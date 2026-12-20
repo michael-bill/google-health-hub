@@ -16,7 +16,9 @@ from health_hub.core.store import digest
 from . import dashboard
 from .connection_pages import (
     INVITE_COOKIE,
+    badge,
     connection_page,
+    icon,
     language,
     localized_attr,
     localized_page,
@@ -31,6 +33,20 @@ LIFETIMES = {
     "60": ("1 час", "1 hour"),
     "1440": ("24 часа", "24 hours"),
 }
+
+
+CONFIRM = """
+for (const form of document.querySelectorAll('form[data-access]')) {
+  form.addEventListener('submit', event => {
+    const ru = document.documentElement.lang === 'ru';
+    const name = form.closest('article').querySelector('strong').textContent;
+    const message = form.dataset.access === 'disable'
+      ? (ru ? 'Отключить кабинет и MCP для «' + name + '»?' : 'Disable dashboard and MCP access for “' + name + '”?')
+      : (ru ? 'Отозвать ссылку для «' + name + '»?' : 'Revoke the link for “' + name + '”?');
+    if (!confirm(message)) event.preventDefault();
+  });
+}
+"""
 
 
 def when(ts):
@@ -103,15 +119,20 @@ class Admin:
                 lang,
                 "Управление доступом",
                 "Manage access",
-                "<section><p>"
+                '<section class="admin-login"><div class="card-title">'
+                + badge("shield", "purple")
+                + "<h2>"
+                + text("Вход для владельца", "Owner sign-in")
+                + "</h2></div><p>"
                 + text(
-                    "Войдите через Google с аккаунтом владельца сервера. "
+                    "Здесь можно пригласить друзей и посмотреть статистику MCP. Войди с аккаунтом владельца сервера. "
                     "Для проверки аккаунта нужен доступ к профилю Google Health.",
-                    "Sign in with the server owner's Google account. "
+                    "Invite friends and review MCP usage. Sign in with the server owner’s Google account. "
                     "Google Health profile access is needed to verify the account.",
                 )
-                + '</p><form method="post"><button name="action" value="login">'
+                + '</p><form method="post"><button class="cta" name="action" value="login">'
                 + text("Войти через Google", "Sign in with Google")
+                + icon("arrow")
                 + "</button></form></section>",
             )
         if request.headers.get("origin") != self.provider.origin:
@@ -180,6 +201,7 @@ class Admin:
         return (
             f'<form method="post" action="/admin">{hidden("csrf", session_csrf(session))}'
             '<button class="secondary" name="action" value="logout">'
+            + icon("exit", 17)
             + text("Выйти", "Sign out")
             + "</button></form>"
         )
@@ -192,33 +214,26 @@ class Admin:
                 "FROM invitations i LEFT JOIN users u ON u.id=i.member "
                 "ORDER BY i.created_at DESC"
             ).fetchall()
-        parts = [
-            dashboard.tabs(stats=False),
-            '<div class="line"><p class="muted">'
-            + text("Доступ друзей к своим данным", "Give friends access to their own data")
-            + f"</p>{self.logout_form(session)}</div>",
-        ]
+        parts = [dashboard.toolbar(self.logout_form(session), stats=False)]
         if token:
             parts.append(
-                '<section class="ok"><strong>'
+                '<section class="ok"><div class="card-title">'
+                + badge("check", "mint")
+                + "<h2>"
                 + text("Одноразовая ссылка готова", "Your one-time link is ready")
-                + "</strong><p>"
+                + "</h2></div><p>"
                 + text(
-                    "Отправьте её лично. Ссылка показывается только сейчас. "
-                    "Её сможет использовать первый вошедший по ней пользователь.",
-                    "Share it privately. This is the only time the link is shown. "
-                    "The first person to sign in with it can redeem it.",
+                    "Отправь ссылку лично. Она показывается только сейчас. Первый новый пользователь, который завершит вход, получит доступ к своим данным.",
+                    "Share this link privately. It appears only once. The first new user to complete sign-in can use it to access their own records.",
                 )
                 + "</p>"
                 + copy_field(
                     text("Ссылка", "Link"), self.provider.origin + "/join#" + token, "link"
                 )
-                + "</section>"
-            )
-            parts.append(
-                '<a href="/admin">'
+                + '<a class="link" href="/admin">'
+                + icon("create", 17)
                 + text("Создать ещё одно приглашение", "Create another invitation")
-                + "</a>"
+                + "</a></section>"
             )
         else:
             parts.append(self.invitation_form(lang, csrf))
@@ -226,40 +241,46 @@ class Admin:
             parts.append(
                 '<p role="alert">'
                 + text(
-                    "Укажите имя до 64 символов и выберите срок действия.",
+                    "Укажи имя до 64 символов и выбери срок действия.",
                     "Enter a name of up to 64 characters and choose when the link expires.",
                 )
                 + "</p>"
             )
+        connected = sum(
+            1 for row in rows if row["member"] and row["enabled"] and not row["revoked_at"]
+        )
         parts.append(
-            "<h2>"
+            '<section class="access"><div class="summary"><div class="line"><h2>'
             + text("Приглашения и доступ", "Invitations and access")
-            + "</h2><small>"
+            + '</h2><span class="count">'
+            + text(f"Подключено · {connected}", f"Connected · {connected}")
+            + "</span></div><small>"
             + text(
-                "Срок ссылки ограничивает только первый вход. "
-                "После подключения доступ сохраняется, пока его не отключат.",
-                "The link expires after the selected time. "
-                "Connected users keep access until you disable it.",
+                "Срок ссылки ограничивает только первый вход. После подключения доступ можно отключить вручную.",
+                "Expiry applies to first sign-in only. You can disable access after someone joins.",
             )
-            + "</small>"
+            + "</small></div>"
         )
         if not rows:
             parts.append(
-                "<section>" + text("Пока нет приглашений", "No invitations yet") + "</section>"
+                '<div class="empty">'
+                + text("Пока нет приглашений", "No invitations yet")
+                + "</div>"
             )
         for row in rows:
             parts.append(self.card(row, csrf))
+        parts.append("</section>")
         return localized_page(
             lang,
-            "Приглашения",
-            "Invitations",
+            "Управление доступом",
+            "Manage access",
             "".join(parts),
-            script=COPY,
+            script=COPY + CONFIRM,
             style=dashboard.STYLE,
+            layout="admin",
         )
 
-    @staticmethod
-    def invitation_form(lang, csrf):
+    def invitation_form(self, lang, csrf):
         placeholder = localized_attr("placeholder", lang, "Например, Саша", "For example, Alex")
         options = []
         for minutes, (ru, en) in LIFETIMES.items():
@@ -267,14 +288,27 @@ class Admin:
             name = ru if lang == "ru" else en
             selected = " selected" if minutes == "60" else ""
             options.append(f'<option value="{minutes}" {label}{selected}>{name}</option>')
+        description = (
+            text(
+                "Друг сможет открыть свой кабинет или подключить MCP.",
+                "Friends can open their dashboard or connect MCP.",
+            )
+            if self.provider.settings.web_dir
+            else text("Друг сможет подключить MCP.", "Friends can connect MCP.")
+        )
         return (
-            f'<form method="post">{csrf}<fieldset><label>'
+            f'<form method="post">{csrf}<fieldset><div class="card-title">{badge("invite", "purple")}<div>'
+            + "<h2>"
+            + text("Пригласить друга", "Invite a friend")
+            + "</h2>"
+            + f"<small>{description}</small></div></div><label>"
             + text("Имя друга", "Friend’s name")
             + f'<input name="label" {placeholder} required maxlength="64"></label><label>'
             + text("Срок действия", "Expires in")
             + '<select name="minutes">'
             + "".join(options)
             + '</select></label><button name="action" value="create">'
+            + icon("create", 18)
             + text("Создать приглашение", "Create invitation")
             + "</button></fieldset></form>"
         )
@@ -300,17 +334,18 @@ class Admin:
         control = ""
         if action:
             control = (
-                f'<form method="post">{csrf}{hidden("id", row["id"])}'
+                f'<form method="post" data-access="{action}">{csrf}{hidden("id", row["id"])}'
                 f'<button class="secondary danger" name="action" value="{action}">{button}</button></form>'
             )
         return (
-            f"<article><div><strong>{html.escape(row['label'])}</strong><small>{status}</small></div>"
+            f'<article class="{action}"><span class="glyph" aria-hidden="true">{html.escape(row["label"][:1].upper())}</span>'
+            f'<div class="details"><strong>{html.escape(row["label"])}</strong><small>{status}</small></div>'
             f"{control}</article>"
         )
 
     async def join(self, request: Request):
         if request.method == "GET":
-            return join_page(language(request))
+            return join_page(language(request), web=bool(self.provider.settings.web_dir))
         if request.headers.get("origin") != self.provider.origin:
             return self.denied(language(request))
         form = await request.form()
@@ -320,6 +355,11 @@ class Admin:
             return self.invalid(lang)
         invitation = self.repository.active_invitation(token)
         if not invitation:
+            return self.invalid(lang)
+        action = form.get("action", "mcp")
+        if action == "web" and self.provider.settings.web_dir:
+            return self.provider.start_browser_login(lang, invitation_id=invitation["id"])
+        if action != "mcp":
             return self.invalid(lang)
         response = connection_guide(lang, self.provider.resource, token)
         response.set_cookie(
@@ -338,7 +378,7 @@ class Admin:
             lang,
             "Ссылка недействительна",
             "Invalid invitation",
-            '<p lang="ru">Попросите владельца прислать новое приглашение.</p>'
+            '<p lang="ru">Попроси владельца прислать новое приглашение.</p>'
             '<p lang="en">Ask the owner for a new invitation.</p>',
             status=400,
         )

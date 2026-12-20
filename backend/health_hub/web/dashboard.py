@@ -2,49 +2,27 @@
 
 from datetime import date, timedelta
 from html import escape
+from importlib.resources import files
 
-from .connection_pages import localized_attr, localized_page, text
+from .connection_pages import icon, localized_attr, localized_page, text
 
 PERIODS = ("7", "30", "90")
 
-STYLE = """
-.tabs,.periods{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
-.tabs{margin:18px 0 24px;border-bottom:1px solid var(--border);gap:22px}
-.tabs a,.periods a{text-decoration:none;font-size:15px;font-weight:550;color:var(--muted)}
-.tabs a{padding:0 2px 10px;border-bottom:3px solid transparent}
-.tabs a[aria-current]{color:var(--accent);border-color:var(--accent)}
-.periods{padding:4px;background:var(--surface-muted);border-radius:22px}
-.periods a{padding:6px 12px;border-radius:20px;font-size:14px}
-.periods a[aria-current]{background:var(--surface);color:var(--accent);box-shadow:0 1px 3px #24283220}
-.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0}
-.metrics div{background:var(--blue-soft);padding:15px 18px;border-radius:20px}
-.metrics div:nth-child(2){background:var(--lavender-soft)}.metrics div:nth-child(3){background:var(--peach-soft)}
-.metrics b{font:600 30px/1.3 system-ui;letter-spacing:-.03em}.metrics small{color:var(--ink)}
-.chart{margin-bottom:20px}.chart h2{margin:0;font-size:18px}
-.bars{display:flex;align-items:stretch;gap:clamp(1px,0.2vw,3px);height:132px;margin:18px 0 5px;border-bottom:1px solid var(--border)}
-.bars > span{flex:1;min-width:0;display:flex;align-items:end;justify-content:center;cursor:pointer}
-.bars i{display:block;width:min(100%,36px);border-radius:8px 8px 0 0;background:#899ddb}
-.bars > span:hover i,.bars > span:focus i{background:var(--focus)}
-.chart output{font-size:14px;min-height:22px;color:var(--muted);display:block;margin:10px 0 0}
-.totals{border-top:1px solid var(--border);padding-top:14px;margin-top:12px}
-.totals b{font-size:18px}.totals small{font-size:13px}
-.table{padding:6px 16px;overflow:auto}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
-td,th{text-align:right;font-size:14px;padding:12px 6px;white-space:nowrap}th{font-weight:550;color:var(--muted)}
-tr+tr,tbody tr{border-top:1px solid var(--border)}td:first-child,th:first-child{text-align:left}
-td code{white-space:normal}td:first-child{white-space:normal;overflow-wrap:anywhere}
-@media(max-width:520px){.metrics div{padding:12px 9px}.metrics small{font-size:12px}
-.metrics{gap:6px}.metrics b{font-size:24px}.table{padding:5px 8px}td,th{padding:11px 4px;font-size:12px}td code{font-size:12px}
-.totals{display:grid;grid-template-columns:1fr 1fr}.chart h2{font-size:16px}}
-"""
+STYLE = files(__package__).joinpath("admin.css").read_text(encoding="utf-8")
 
 CHART = """
 const detail = document.querySelector('.chart output');
 const bars = document.querySelectorAll('.bars span');
 if (detail && bars.length) {
   let selected = bars[bars.length - 1];
-  const update = () => { detail.textContent = selected.getAttribute('aria-label'); };
+  const update = () => {
+    detail.textContent = selected.getAttribute('aria-label');
+    selected.setAttribute('data-selected', '');
+  };
+  update();
   for (const day of bars) {
     const select = () => {
+      selected.removeAttribute('data-selected');
       selected = day;
       update();
     };
@@ -57,16 +35,22 @@ if (detail && bars.length) {
 """
 
 
-def tabs(*, stats: bool):
+def toolbar(logout, *, stats: bool):
     links = (
-        ("/admin", text("Приглашения", "Invitations"), not stats),
-        ("/admin?view=stats", text("Статистика", "Statistics"), stats),
+        ("/admin", icon("invite", 17) + text("Приглашения", "Invitations"), not stats),
+        ("/admin?view=stats", icon("chart", 17) + text("Статистика", "Statistics"), stats),
     )
     items = []
     for url, label, active in links:
         selected = ' aria-current="page"' if active else ""
         items.append(f'<a href="{url}"{selected}>{label}</a>')
-    return '<nav class="tabs">' + "".join(items) + "</nav>"
+    return (
+        '<div class="line toolbar"><nav class="tabs">'
+        + "".join(items)
+        + "</nav>"
+        + logout
+        + "</div>"
+    )
 
 
 def number(value: int) -> str:
@@ -105,8 +89,9 @@ def chart(report, lang):
     )
 
 
-def metric(ru: str, en: str, value: str, *, unit=""):
-    return f"<div><small>{text(ru, en)}</small><b>{value}{unit}</b></div>"
+def metric(ru: str, en: str, value: str, *, unit="", symbol=""):
+    mark = icon(symbol, 18) if symbol else ""
+    return f"<div><small>{mark}{text(ru, en)}</small><b>{value}{unit}</b></div>"
 
 
 def stats_page(lang, report, logout):
@@ -120,12 +105,12 @@ def stats_page(lang, report, logout):
         label = text(f"{value} дней", f"{value} days")
         periods.append(f'<a href="/admin?view=stats&amp;days={value}"{selected}>{label}</a>')
     body = [
-        tabs(stats=True),
-        f'<div class="line"><nav class="periods">{"".join(periods)}</nav>{logout}</div>',
+        toolbar(logout, stats=True),
+        f'<div class="line period-line"><h2>{text("Вызовы MCP", "MCP usage")}</h2><nav class="periods">{"".join(periods)}</nav></div>',
         '<div class="metrics">',
-        metric("Вызовы", "Calls", number(calls)),
-        metric("Пользователи", "Users", number(len(report["by_user"]))),
-        metric("Сбои", "Failures", number(failures)),
+        metric("Вызовы", "Calls", number(calls), symbol="activity"),
+        metric("Пользователи", "Users", number(len(report["by_user"])), symbol="invite"),
+        metric("Сбои", "Failures", number(failures), symbol="alert"),
         "</div>",
     ]
     if calls:
@@ -154,8 +139,10 @@ def stats_page(lang, report, logout):
                     number(round(latency / calls)),
                     unit=text(" мс", " ms"),
                 ),
-                "</div></section><h2>" + text("Инструменты", "Tools") + "</h2>",
-                '<section class="table"><table><thead><tr>'
+                "</div></section>",
+                '<section class="table"><h2>'
+                + text("Инструменты", "Tools")
+                + "</h2><table><thead><tr>"
                 + "".join(f"<th>{text(ru, en)}</th>" for ru, en in columns)
                 + "</tr></thead><tbody>",
             ]
@@ -168,9 +155,9 @@ def stats_page(lang, report, logout):
         body.append("</tbody></table></section>")
         if report["errors"]:
             body.append(
-                "<h2>"
+                '<section class="table"><h2>'
                 + text("Причины сбоев", "Failure reasons")
-                + '</h2><section class="table"><table>'
+                + "</h2><table>"
             )
             for row in report["errors"]:
                 body.append(
@@ -195,5 +182,11 @@ def stats_page(lang, report, logout):
             + "</section>"
         )
     return localized_page(
-        lang, "Статистика", "Statistics", "".join(body), script=CHART, style=STYLE
+        lang,
+        "Управление доступом",
+        "Manage access",
+        "".join(body),
+        script=CHART,
+        style=STYLE,
+        layout="admin",
     )

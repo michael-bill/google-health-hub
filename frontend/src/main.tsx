@@ -9,6 +9,7 @@ import {
   Activity,
   ArrowRight,
   CalendarDays,
+  CodeXml,
   ChevronLeft,
   ChevronRight,
   Languages,
@@ -17,9 +18,9 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import {
+  changeLanguage,
   dateKey,
   formatDay,
-  ru,
   sections,
   t,
   type Metric,
@@ -37,33 +38,29 @@ window.addEventListener("pageshow", (event) => {
 
 function Logo() {
   return (
-    <div className="brand">
+    <a className="brand" href={import.meta.env.DEV ? "/app/" : "/"}>
       <span>
         <Activity size={25} strokeWidth={2.5} />
       </span>
       <div>
         Google Health <b>Hub</b>
       </div>
-    </div>
+    </a>
   );
 }
 
 function Language() {
   return (
-    <button
-      className="plain"
-      onClick={() => {
-        localStorage.setItem("health-hub-language", ru ? "en" : "ru");
-        location.reload();
-      }}
-    >
+    <button className="plain" onClick={changeLanguage}>
       <Languages size={18} />
       {t("English", "Русский")}
     </button>
   );
 }
 
-function Login() {
+type SignedOut = { invitations: boolean };
+
+function Login({ invitations }: SignedOut) {
   return (
     <main className="login">
       <article>
@@ -107,15 +104,20 @@ function Login() {
             <ArrowRight size={19} />
           </button>
         </form>
+        {invitations && (
+          <a className="invite-link" href="/join">
+            {t("У меня есть приглашение", "I have an invitation")}
+          </a>
+        )}
         <small>
           <ShieldCheck size={19} />
           {t(
-            "Используй аккаунт, уже подключённый к этому MCP-серверу. Кабинет работает только на чтение.",
-            "Use the account linked to this MCP server. The dashboard is read-only.",
+            "Войди с подключённым аккаунтом Google. Для первого входа используй приглашение владельца сервера.",
+            "Sign in with your linked Google account. For your first visit, use the invitation from the server owner.",
           )}
         </small>
         <footer>
-          <a href="/">{t("Подключение MCP", "MCP setup")}</a>
+          <a href="/connect">{t("Подключить MCP", "Connect MCP")}</a>
           <Language />
         </footer>
       </article>
@@ -129,7 +131,7 @@ function App() {
   const [date, setDate] = useState(() => dateKey(new Date()));
   const [days, setDays] = useState(7);
   const today = dateKey(new Date());
-  const query = useQuery<Summary | null>({
+  const query = useQuery<Summary | SignedOut>({
     queryKey: ["overview", date, days],
     queryFn: async ({ signal }) => {
       if (import.meta.env.DEV) return (await import("./demo")).demo(date, days);
@@ -137,7 +139,10 @@ function App() {
         "/api/v1/summary?date=" + date + "&days=" + days,
         { signal, cache: "no-store", headers: { "X-Health-Hub": "web" } },
       );
-      if (response.status === 401) return null;
+      if (response.status === 401) {
+        const result = await response.json();
+        return { invitations: result.invitations === true };
+      }
       if (!response.ok) throw Error();
       const data = await response.json();
       if (!Array.isArray(data.days) || data.days.length !== days) throw Error();
@@ -174,7 +179,8 @@ function App() {
     d.setDate(d.getDate() + by);
     setDate(dateKey(d) > today ? today : dateKey(d));
   };
-  if (query.data === null) return <Login />;
+  if (query.data && "invitations" in query.data)
+    return <Login invitations={query.data.invitations} />;
   return (
     <div className="layout">
       <aside>
@@ -192,6 +198,12 @@ function App() {
           ))}
         </nav>
         <div className="tools">
+          {!import.meta.env.DEV && (
+            <a className="plain" href="/connect">
+              <CodeXml size={18} />
+              {t("Подключить MCP", "Connect MCP")}
+            </a>
+          )}
           <Language />
           {!import.meta.env.DEV && (
             <form action="/app/logout" method="post">

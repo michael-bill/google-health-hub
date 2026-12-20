@@ -1,0 +1,88 @@
+.admin main { max-width: 930px }
+.admin h1 { margin-bottom: 22px }
+.admin .toolbar { margin: 0 0 21px; gap: 12px }
+.tabs,.periods { display: flex; align-items: center; gap: 3px; flex-wrap: wrap }
+.tabs { padding: 4px; background: #e8edf6; border-radius: 30px }
+.tabs a,.periods a { color: var(--muted); font-size: 14px; font-weight: 560; padding: 9px 17px; display: flex; align-items: center; gap: 7px; border-radius: 24px }
+.tabs a[aria-current],.periods a[aria-current] { color: #2951bd; background: white; box-shadow: 0 2px 6px #21314c12 }
+.tabs a:hover,.periods a:hover { color: var(--accent); text-decoration: none }
+.toolbar .secondary { color: var(--muted); background: transparent; padding: 9px 12px }
+.toolbar .secondary:hover { background: white }
+.periods { background: var(--surface-muted); border-radius: 24px; padding: 3px }
+.periods a { font-size: 13px; padding: 7px 12px }
+fieldset { display: grid; grid-template-columns: 1.25fr 1fr auto; align-items: end; gap: 16px; margin-inline: 0; min-width: 0 }
+fieldset label { font-size: 14px; min-width: 0 }
+fieldset button { min-height: 46px; gap: 6px }
+fieldset .card-title,.ok .card-title { grid-column: 1/-1 }
+fieldset small,.ok small { font-weight: 400; margin-top: 5px }
+.ok { border: 1px solid #abdcd0; margin-bottom: 10px }
+.ok .link { margin-top: 18px; font-size: 14px }
+[role=alert] { color: #a92e47 }
+.access { padding: 0; overflow: hidden }
+.access .summary { padding: 24px 27px 19px }
+.access .summary h2 { margin: 0 }
+.access .summary small { margin-top: 8px }
+article { display: flex; align-items: center; gap: 14px; padding: 16px 27px; border-top: 1px solid var(--border) }
+article .details { flex: 1; min-width: 0 }
+article strong { overflow-wrap: anywhere }
+article small { margin-top: 3px }
+article .glyph { color: var(--muted); background: var(--surface-muted); border-radius: 50%; width: 39px; height: 39px; font-weight: 650 }
+article.disable .glyph { color: #087c68; background: var(--mint) }
+article.revoke .glyph { color: #345dc4; background: var(--blue-soft) }
+.danger { background: transparent; border: 1px solid var(--border); color: #ac3447 }
+.danger:hover { color: #942038; background: #fff0f2 }
+.empty { padding: 30px 16px; color: var(--muted); text-align: center; border-top: 1px solid var(--border) }
+.metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px }
+.metrics div { background: var(--blue-soft); padding: 20px 24px; border-radius: 23px }
+.metrics div:nth-child(2) { background: var(--lavender-soft) }
+.metrics div:nth-child(3) { background: var(--peach-soft) }
+.metrics b { font-size: 32px; letter-spacing: -.04em }
+.metrics small { color: var(--ink); font-size: 14px; margin-bottom: 5px }
+.metrics svg { display: inline-block; vertical-align: middle; margin-right: 7px }
+.chart h2 { margin: 0 }
+.bars { display: flex; align-items: stretch; gap: clamp(1px,0.2vw,4px); height: 170px; margin: 26px 0 8px; border-bottom: 1px solid var(--border); background: linear-gradient(to bottom, var(--border) 1px, transparent 1px) 0 0 / 100% 25% }
+.bars>span { flex: 1; min-width: 0; display: flex; align-items: end; justify-content: center; cursor: pointer }
+.bars i { display: block; width: min(100%,52px); border-radius: 7px 7px 1px 1px; background: #7599ef }
+.bars>span:hover i,.bars>span:focus i,.bars>span[data-selected] i { background: var(--accent) }
+.chart output { display: block; font-size: 14px; margin-top: 14px; font-weight: 520 }
+.totals { border-top: 1px solid var(--border); padding-top: 16px; margin-top: 15px }
+.totals b { font-size: 19px }
+.table { padding: 8px 22px; overflow: auto }
+.table h2 { margin: 14px 0 }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums }
+td,th { text-align: right; font-size: 14px; padding: 13px 6px; white-space: nowrap }
+th { font-weight: 540; color: var(--muted) }
+tr+tr,tbody tr { border-top: 1px solid var(--border) }
+td:first-child,th:first-child { text-align: left; white-space: normal; overflow-wrap: anywhere }
+.table + small { margin: 16px 6px }
+@media(max-width:780px) {
+    fieldset { grid-template-columns: 1fr 1fr }
+    fieldset button { grid-column: 1/-1 }
+}
+@media(max-width:560px) {
+    .tabs a { padding: 8px 10px; font-size: 13px }
+    .tabs svg { display: none }
+    .toolbar .secondary { padding-inline: 5px; font-size: 13px }
+    .admin .toolbar { gap: 3px }
+    fieldset { grid-template-columns: 1fr; padding: 18px; gap: 12px }
+    fieldset input,fieldset select { font-size: 16px }
+    .access .summary { padding: 18px }
+    article { flex-wrap: wrap; padding: 16px 18px; gap: 9px }
+    article .details { min-width: calc(100% - 51px) }
+    article form { margin-left: 48px }
+    .danger { padding: 6px 12px; font-size: 13px }
+    .metrics { gap: 7px }
+    .metrics div { padding: 12px 8px; border-radius: 16px }
+    .metrics b { font-size: 23px }
+    .metrics small { font-size: 11px; overflow-wrap: anywhere }
+    .metrics svg { display: block; margin-bottom: 5px }
+    .periods a { font-size: 12px; padding-inline: 9px }
+    .table { padding: 6px 10px }
+    td,th,td code { padding: 10px 3px; font-size: 12px }
+    td code { padding: 0 }
+    .totals { display: grid; grid-template-columns: 1fr 1fr }
+    .chart output { font-size: 12px }
+}
+.period-line { margin-bottom: 16px }
+.period-line h2,fieldset h2 { margin: 0 }
+.count { font-size: 13px; font-weight: 560; background: var(--mint); color: #116852; border-radius: 20px; padding: 5px 12px }

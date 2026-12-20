@@ -6,7 +6,6 @@ import json
 import re
 import secrets
 import time
-from html import escape
 from urllib.parse import urlencode, urlsplit
 
 from mcp.server.auth.provider import (
@@ -29,6 +28,7 @@ from starlette.responses import JSONResponse, RedirectResponse
 from starlette.routing import Route
 
 from health_hub.core.catalog import (
+    DASHBOARD_SCOPES,
     DELETE,
     GOOGLE_SCOPE,
     GOOGLE_WRITES,
@@ -42,6 +42,8 @@ from health_hub.core.store import digest
 from health_hub.web.admin import Admin
 from health_hub.web.connection_pages import INVITE_COOKIE, connection_page, language, text
 from health_hub.web.consent import connection_error, consent_page
+from health_hub.web.home import home_page
+from health_hub.web.invitations import connection_guide
 from health_hub.web.pages import SECURE_HEADERS
 
 from . import sessions
@@ -232,7 +234,10 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         except HealthError as exc:
             return connection_error(exc.code, lang)
 
-    def start_browser_login(self, lang, *, admin=False):
+    def start_browser_login(self, lang, *, admin=False, invitation_id=None):
+        # Only a validated /join submission can request a new offline connection.
+        if invitation_id and (admin or not self.admin.owner or not self.settings.web_dir):
+            raise HealthError("INVITATION_INVALID")
         self.repository.prune()
         key, state, browser, verifier = (secrets.token_urlsafe(32) for _ in range(4))
         with self.store.connect() as db:
@@ -247,7 +252,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 )
             db.execute(
                 "INSERT INTO oauth_pending(id, client_id, params, expires_at, browser_hash, "
-                "google_state_hash, encrypted_verifier) VALUES(?,?,?,?,?,?,?)",
+                "google_state_hash, encrypted_verifier, invite_owner) VALUES(?,?,?,?,?,?,?,?)",
                 (
                     key,
                     ADMIN_LOGIN if admin else WEB_LOGIN,
@@ -256,8 +261,11 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                     digest(browser),
                     digest(state),
                     self.repository.vault.seal(verifier, "pending:" + key),
+                    "invite:" + invitation_id if invitation_id else None,
                 ),
             )
+        if invitation_id:
+            return self.google_redirect(DASHBOARD_SCOPES, state, browser, verifier, lang=lang)
         return self.google_redirect(
             [GOOGLE_SCOPE + "profile.readonly"], state, browser, verifier, online=True, lang=lang
         )
@@ -271,7 +279,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 "scope": " ".join(scopes),
                 "state": google_state,
                 "access_type": "online" if online else "offline",
-                "prompt": "select_account" if online else "consent",
+                "prompt": "select_account" if online else "select_account consent",
                 "hl": lang,
                 "code_challenge_method": "S256",
                 "code_challenge": challenge(verifier),
@@ -322,6 +330,9 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             tokens = response.json()
             granted = tokens.get("scope", "").split()
             browser_login = row["client_id"] in (ADMIN_LOGIN, WEB_LOGIN)
+            enrolling = row["client_id"] == WEB_LOGIN and row["invite_owner"] is not None
+            if enrolling and not set(DASHBOARD_SCOPES).issubset(granted):
+                raise HealthError("GOOGLE_DASHBOARD_SCOPES_MISSING")
             if not browser_login and not set(SCOPES).issubset(granted):
                 raise HealthError("GOOGLE_SCOPES_MISSING_RECONNECT")
             identity = await self.http.get(
@@ -335,7 +346,13 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 if row["client_id"] == ADMIN_LOGIN:
                     response = self.admin.sign_in(account)
                 else:
+                    if enrolling:
+                        self.repository.enroll_dashboard(
+                            account, tokens.get("refresh_token"), granted, row["invite_owner"]
+                        )
                     response = sessions.sign_in(self.repository, account)
+                    if enrolling:
+                        response.delete_cookie(INVITE_COOKIE, secure=True, httponly=True)
                 response.delete_cookie("__Host-health-login", secure=True, httponly=True)
                 return response
             params = AuthorizationParams.model_validate_json(row["params"])
@@ -488,6 +505,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             "/app/logout",
             "/api/v1/summary",
             "/join",
+            "/connect",
             "/",
             "/healthz",
             "/authorize",
@@ -499,33 +517,15 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         } or path.startswith("/.well-known/")
 
     def homepage(self, request: Request):
-        body = (
-            "<p>"
-            + text(
-                "Укажите этот адрес в настройках MCP-клиента и выберите OAuth.",
-                "Enter this URL in your MCP client and select OAuth.",
-            )
-            + f"</p><section><code>{escape(self.resource)}</code></section><p>"
-            + text(
-                "Для первого входа попросите приглашение у владельца сервера.",
-                "Ask the server owner for an invitation before your first sign-in.",
-            )
-            + "</p>"
+        return home_page(
+            language(request),
+            self.resource,
+            web=bool(self.settings.web_dir),
+            admin=bool(self.admin.owner),
         )
-        if self.settings.web_dir:
-            body = (
-                '<p><a class="cta" href="/app/">'
-                + text("Мои показатели", "My health dashboard")
-                + "</a></p>"
-                + body
-            )
-        if self.admin.owner:
-            body += (
-                '<p><a href="/admin">' + text("Управление доступом", "Manage access") + "</a></p>"
-            )
-        return connection_page(
-            language(request), "Подключите Google Health", "Connect Google Health", body
-        )
+
+    def connect(self, request: Request):
+        return connection_guide(language(request), self.resource)
 
     def routes(self):
         routes = create_auth_routes(
@@ -549,6 +549,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 Route("/oauth/consent", self.consent, methods=["GET", "POST"]),
                 Route("/oauth/google/callback", self.callback),
                 Route("/", self.homepage),
+                Route("/connect", self.connect),
             ]
         )
         routes.extend(self.admin.routes())
@@ -579,7 +580,7 @@ class OAuthBoundary:
         limit = 120
         if path == "/api/v1/summary":
             limit = 30
-        elif path in ("/register", "/admin", "/app/login") and scope["method"] == "POST":
+        elif path in ("/register", "/admin", "/app/login", "/join") and scope["method"] == "POST":
             limit = 10
         if count >= limit:
             return await JSONResponse(

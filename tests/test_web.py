@@ -1,12 +1,18 @@
+from dataclasses import replace
 from datetime import date
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
+import httpx
 import pytest
 from oauth_flow import ORIGIN, authorization_code, exchange
 
+from health_hub.app import make_app
 from health_hub.auth import sessions
+from health_hub.core.catalog import CATALOG, DASHBOARD_SCOPES, GOOGLE_SCOPE
+from health_hub.core.service import SUMMARY_MODES
 from health_hub.core.store import digest
+from health_hub.runtime import Runtime
 from health_hub.web.admin import ADMIN_COOKIE
 from health_hub.web.summary import dashboard_summary
 
@@ -189,3 +195,43 @@ async def test_browser_summary_pagination_units_and_civil_dates(service, caller)
     assert row["food"] == 100 and row["protein"] == 4 and row["water"] == 350
     assert row["training"] == 15 and result["workouts"][0]["time"] == "11:00"
     assert "private" not in str(result) and result["partial"] == ["daily-oxygen-saturation"]
+
+
+async def test_public_guide_never_echoes_a_remembered_invitation(oauth):
+    client, _, _ = oauth
+    client.cookies.set("__Host-health-invite", "gh_" + "Z" * 43)
+    home = await client.get("/")
+    assert 'href="/connect"' in home.text and 'href="/join"' in home.text
+    for url in ("/", "/connect"):
+        page = await client.get(url)
+        assert page.status_code == 200 and page.headers["cache-control"] == "no-store"
+        assert ORIGIN + "/mcp" in page.text and "Z" * 43 not in page.text
+        assert (
+            'id="code"' not in page.text
+            and "script-src 'nonce-" in page.headers["content-security-policy"]
+        )
+    assert 'href="/app/"' in home.text
+
+
+async def test_mcp_only_installation_keeps_original_invitation_path(oauth):
+
+    _, runtime, _ = oauth
+    no_web = Runtime(
+        replace(runtime.settings, web_dir=None), store=runtime.store, google=runtime.google
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=make_app(no_web)), base_url=ORIGIN
+    ) as client:
+        home = await client.get("/")
+        assert 'href="/connect"' in home.text and 'href="/app/"' not in home.text
+        join = await client.get("/join")
+        assert 'value="mcp"' in join.text and 'value="web"' not in join.text
+        assert (await client.get("/app/")).status_code == 404
+
+
+def test_dashboard_permissions_cover_exactly_the_displayed_categories():
+
+    categories = {scope for key in SUMMARY_MODES for scope in CATALOG[key]["scopes"]}
+    assert set(DASHBOARD_SCOPES) == {
+        GOOGLE_SCOPE + scope for scope in categories | {"profile.readonly"}
+    }

@@ -12,7 +12,8 @@ manages invitations and server usage.
 
 | Goal | Start here |
 | --- | --- |
-| Join an existing server | [Connect a client](#connect-a-client) |
+| Join an existing server | [Use an invitation](#use-an-invitation) |
+| Connect an AI assistant | [MCP setup](#connect-a-client) |
 | Host a server and invite people | [Deployment](deploy/README.md) · [Owner dashboard](#owner-dashboard) |
 | Run a local, read-only instance | [Local setup](#install-and-run-locally-forwarded-mode) |
 | View my measurements | [Personal dashboard](#personal-dashboard) |
@@ -31,10 +32,24 @@ editable checkout, reinstall after pulling the new package layout.
 python -m pip install -e '.[test]'
 ```
 
+## Use an invitation
+
+Open the private link from the server owner. If you have only the code,
+choose **I have a code** on the server home page. Choose either way to join.
+
+- **Personal dashboard** — sign in with the Google account linked to Fitbit.
+  Allow reading activity, health metrics, sleep, nutrition and profile. You
+  land in the dashboard with no MCP client required.
+- **AI assistant** — select **Set up MCP**. Follow the client instructions below.
+
+The first successful connection binds the account. You can then use the other
+interface with the same account. Each MCP client still requires its own consent.
+Never share the invitation URL or code with an assistant.
+
 ## Connect a client
 
-1. **Open your invitation** in the browser you use for sign-in. Select **Set up connection**.
-   If your account is already linked, start with step 2.
+1. **Open the setup guide**. For a first connection use **Set up MCP** on
+   your invitation. Returning users can open `/connect` directly.
 2. **Add the server**. In ChatGPT or another MCP client, paste the server URL
    ending in `/mcp`, select OAuth and leave the advanced settings at their defaults.
    In Codex or Claude Code, you can instead paste the prepared message from
@@ -118,9 +133,10 @@ verify a conversation between an agent and its user.
 
 ## Personal dashboard
 
-Open `/app/` on the same origin as your MCP server. Sign in with the Google
-account you already connected through MCP. Web login verifies your account
-using profile access. Your existing Google connection supplies the data.
+Open `/app/` on the same origin as your server. Use your invitation on
+the first visit. Returning users sign in with their previously linked Google
+account. Subsequent login requests profile access to check identity. The
+existing Google connection supplies the data.
 The dashboard is read-only. Sign out to end the browser session. MCP grants
 remain active independently.
 
@@ -140,13 +156,13 @@ Use **Приглашения** to manage access and **Статистика** for
 After initial enrollment, set `HEALTH_ADMIN_USER_ID` to the internal UUID returned
 by `add-user` for the verified owner. Restart the OAuth service, then visit
 `/admin` on your HTTPS origin and sign in with that Google account. Leave the
-setting empty to disable both dashboard and invitation landing page.
+setting empty to disable owner management and invitation redemption.
 
 Create a link for 15 minutes, one hour or 24 hours. Send it privately. The label
 helps you recognize the invitation. It does not restrict which Google account
 can redeem it. The first successful account binding consumes the invitation.
 Revoke unused links or disable connected guests from the dashboard. Disabling
-revokes their MCP sessions and drops stored Google credentials. It does not
+revokes their browser and MCP sessions and drops stored Google credentials. It does not
 delete historical exports, cached data or the user's records at Google.
 
 ## Install and run locally (forwarded mode)
@@ -234,7 +250,7 @@ from issuance and rotate on use. Replaying a spent refresh token revokes its
 entire token family. Only hashes of MCP tokens and authorization codes are stored.
 
 `disconnect-google <label>` deletes the encrypted Google connection and revokes
-MCP sessions, but does not revoke consent at Google or delete cached health records
+browser and MCP sessions, but does not revoke consent at Google or delete cached health records
 and exports. `revoke-user <label>` disables all further access for the user in both
 modes. New browser authorization may be needed when Google revokes or expires its
 refresh token.
@@ -355,7 +371,7 @@ See `CONTRIBUTING.md`, `SECURITY.md`, and `deploy/README.md`.
 ## Google scopes
 
 In Google Auth Platform → Data Access, declare the scopes used by your installation.
-The seven required read scopes use the prefix `https://www.googleapis.com/auth/googlehealth.`:
+Full MCP access uses seven read scopes with the prefix `https://www.googleapis.com/auth/googlehealth.`:
 
 ```text
 activity_and_fitness.readonly
@@ -367,7 +383,10 @@ nutrition.readonly
 location.readonly
 ```
 
-For OAuth logging, also declare these optional scopes with the same prefix:
+A dashboard invitation uses only activity, health metrics, sleep, profile
+and nutrition. Settings and location access are requested during a separate
+MCP connection. For optional MCP logging, also declare these scopes with the
+same prefix:
 
 ```text
 health_metrics_and_measurements.writeonly

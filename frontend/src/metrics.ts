@@ -24,9 +24,39 @@ import {
   Dumbbell,
 } from "lucide-react";
 
-export const ru = (
-  localStorage.getItem("health-hub-language") ?? navigator.language
-).startsWith("ru");
+function preferredLanguage() {
+  const match = document.cookie.match(
+    /(?:^|; *)__Host-health-language=(ru|en)(?:;|$)/,
+  );
+  if (match) return match[1];
+  try {
+    const saved = localStorage.getItem("health-hub-language");
+    if (saved === "ru" || saved === "en") return saved;
+  } catch {
+    // Browsers can disable local storage.
+  }
+  return (
+    (navigator.languages || [navigator.language])
+      .map((language) => language.split("-")[0].toLowerCase())
+      .find((language) => language === "ru" || language === "en") ?? "en"
+  );
+}
+
+export const ru = preferredLanguage() === "ru";
+export function changeLanguage() {
+  const language = ru ? "en" : "ru";
+  document.cookie =
+    "__Host-health-language=" +
+    language +
+    "; Path=/; Max-Age=31536000; SameSite=Lax; Secure";
+  try {
+    localStorage.setItem("health-hub-language", language);
+  } catch {
+    // The preference cookie also covers the server-rendered pages.
+  }
+  location.reload();
+}
+
 export const t = (russian: string, english: string) => (ru ? russian : english);
 export const locale = t("ru-RU", "en-GB");
 export const dateKey = (date: Date) => {

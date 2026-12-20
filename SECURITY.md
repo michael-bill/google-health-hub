@@ -31,9 +31,15 @@ registration capacity and in-process rate limiting.
 
 ## Personal dashboard
 
-The optional browser dashboard runs on the server's HTTPS origin. It uses
-a profile-only Google login with state, PKCE and browser binding to identify
-an already linked account. Its eight-hour HttpOnly cookie is separate from
+The optional browser dashboard runs on the server's HTTPS origin.
+A valid invitation and a same-origin POST to `/join` can start enrollment
+with the activity, metrics, nutrition, sleep and profile read scopes. The
+server verifies Google identity and scopes and rechecks the invitation in
+the account-binding transaction. This flow issues no MCP grant. A subsequent
+MCP connection needs explicit consent for that client.
+
+Returning users sign in with a profile-only Google login. Both paths use
+single-use state, PKCE and browser binding. The eight-hour HttpOnly cookie is separate from
 admin and MCP authentication. SQLite stores only a session hash, owner and
 expiry. Logout removes the session. Disconnect removes all web sessions for
 the account. Login and logout require a same-origin POST.

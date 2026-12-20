@@ -108,12 +108,28 @@ a:hover {
   background: #234cb7;
 }
 .brand {
+  color: inherit;
   display: flex;
   align-items: center;
   gap: 10px;
   font-size: 18px;
   font-weight: 600;
   letter-spacing: -0.045em;
+}
+.brand:hover {
+  color: inherit;
+  background: transparent;
+}
+.invite-link {
+  display: inline-block;
+  margin-top: 17px;
+  font-size: 15px;
+  font-weight: 550;
+}
+.tools a.plain {
+  display: flex;
+  align-items: center;
+  border-radius: 15px;
 }
 .brand b {
   color: var(--blue);

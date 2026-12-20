@@ -11,8 +11,8 @@ jobs:
       matrix:
         python: ["3.11", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -e '.[test]'
@@ -25,23 +25,36 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci --ignore-scripts
+      - run: npm exec -- prettier --check src vite.config.ts index.html
       - run: npm run build
   container:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: docker build -t health-hub:test .
       - run: docker run --rm health-hub:test google-health-hub --help
       - run: docker run --rm health-hub:test google-health-mcp --help
-      - name: Check server startup and packaged catalog
+      - name: Check startup, packaged assets and dashboard authentication
         run: |
-          docker run -d --name hub -p 127.0.0.1:8767:8767 health-hub:test
-          curl --retry 10 --retry-all-errors --retry-delay 1 -fsS http://127.0.0.1:8767/healthz
-          docker exec hub test -f /app/web/index.html
+          docker run -d --name hub -p 127.0.0.1:8767:8767 \
+            -e AUTH_MODE=oauth -e PUBLIC_BASE_URL=https://localhost \
+            -e GOOGLE_CLIENT_ID=test -e GOOGLE_CLIENT_SECRET=test \
+            -e HEALTH_ADMIN_USER_ID=test -e TOKEN_KEY_FILE=/app/data/ci-keys.json \
+            health-hub:test sh -ec '
+              google-health-hub init-vault --key-file "$TOKEN_KEY_FILE"
+              exec google-health-hub serve
+            '
+          base=http://127.0.0.1:8767
+          curl --retry 10 --retry-all-errors --retry-delay 1 -fsS "$base/healthz"
+          for path in / /connect /join /admin /app/; do
+            curl -fsS "$base$path" -o /dev/null
+          done
+          test "$(curl -sS -H 'X-Health-Hub: web' -o /dev/null -w '%{http_code}' "$base/api/v1/summary")" = 401
+          test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/mcp")" = 401

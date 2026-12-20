@@ -88,6 +88,7 @@ async def oauth(settings, store, caller, tmp_path):
     google = GoogleClient(httpx.AsyncClient(transport=httpx.MockTransport(upstream)))
     runtime = Runtime(settings, store=store, google=google)
     application = make_app(runtime)
+    state["app"] = application
     ready, stop = asyncio.Event(), asyncio.Event()
 
     async def lifespan():

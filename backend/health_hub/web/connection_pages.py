@@ -56,61 +56,59 @@ for (const button of languages) {
       }
     }
     document.title = document.querySelector('h1 [lang=' + lang + ']').textContent;
+    try { localStorage.setItem("health-hub-language", lang); } catch {}
     document.cookie = "LANG_COOKIE=" + lang + "; Path=/; Max-Age=31536000; SameSite=Lax; Secure";
     document.dispatchEvent(new Event('site-language-change'));
   };
 }
 """.replace("LANG_COOKIE", LANG_COOKIE)
 
-HEADER_STYLE = """
-header{letter-spacing:-.02em;font-size:17px}
-.brand,.langs{display:flex;align-items:center}
-.brand{gap:9px;font-weight:600}.brand b{font-weight:500;color:var(--muted)}
-.langs{background:var(--surface-muted);border-radius:22px;padding:3px;gap:2px}
-.langs button{padding:5px 12px;border:0;border-radius:20px;font-size:13px;font-weight:600;color:var(--muted);background:transparent}
-.langs button[aria-pressed=true]{background:var(--surface);color:var(--accent);box-shadow:0 1px 3px #24283220}
-.langs button:hover{color:var(--ink)}
-@media(max-width:520px){header{font-size:15px;gap:5px}.langs button{padding:5px 9px}
-.brand{gap:6px}.brand svg{width:27px}}
-"""
+# Inline SVGs and styles keep private pages independent of third-party resources.
+ICONS = {
+    "activity": "M2 12h4l3-9 5 18 3-9h5",
+    "arrow": "M4 12h16m-7-7 7 7-7 7",
+    "check": "m5 12 4 4L19 6",
+    "copy": "M9 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2ZM16 5V4a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2",
+    "invite": "M14 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM2 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2m1-15v6m-3-3h6",
+    "mcp": "m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16",
+    "shield": "m12 2 8 3v6q0 7-8 11-8-4-8-11V5Zm-4 10 3 3 5-6",
+    "read": "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+    "create": "M12 5v14M5 12h14",
+    "delete": "M4 6h16M9 6V3h6v3M6 6l1 14h10l1-14M10 10v6m4-6v6",
+    "chart": "M4 21V10m8 11V3m8 18v-7",
+    "exit": "M10 4H4v16h6m-1-8h13m-5-5 5 5-5 5",
+    "key": "M14 11a5 5 0 1 0-4-4L2 15v6h6v-3h3v-3l3-4ZM16 7h.01",
+    "alert": "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 7v6m0 4h.01",
+}
 
-# Keep the consent page free of third-party resources.
-STYLE = """
-main{--page-width:608px}
-.option,.cta{display:flex;align-items:center}
-main>p{margin:8px 0 16px}.client{font-size:17px;overflow-wrap:anywhere}
-.host{font-size:14px;color:var(--muted);overflow-wrap:anywhere}.host bdi{font-weight:600}
-.options{padding-block:3px}.option{min-height:84px;gap:16px;font-weight:400;padding:17px 0}
-.option+.option{border-top:1px solid var(--border)}.option:not(:first-child){cursor:pointer}
-.option strong{font-size:17px;font-weight:600;letter-spacing:-.01em}.option small{margin-top:3px;color:var(--muted)}
-.glyph{width:44px;height:44px;display:grid;place-items:center;flex:none;border-radius:50%;background:var(--surface-muted);color:#445572}
-.glyph.create{background:var(--blue-soft);color:#355694}.glyph.delete{background:var(--lavender-soft);color:#624698}
-.option>span:nth-child(2){flex:1}
-.option input,.invite-option input{flex:none;min-height:0;width:21px;height:21px;margin:0;padding:0;accent-color:var(--accent);cursor:pointer}
-.option input:disabled{cursor:default}
-.instructions{font-size:14px;color:var(--muted);margin:16px 2px 20px}
-.instructions summary{font-weight:600;color:var(--ink)}.instructions details{margin-top:10px}
-.instructions label{margin:10px 0}.invite-option{font-size:15px;align-items:center;color:var(--ink)}
-.cta{width:100%;min-height:54px;border-radius:40px;justify-content:center;gap:12px;font-weight:600}
-.fine{font-size:13px;color:var(--muted);text-align:center;margin:14px 12px}
-.fine summary{color:var(--ink)}.fine code{font-size:12px;display:block;margin:8px 0}
-@media(max-width:520px){.client{font-size:16px}
- .option{gap:11px;padding:15px 0}.option strong{font-size:16px}
-.glyph{width:36px;height:36px}.glyph svg{width:21px}.option small{font-size:13px}}
-"""
 
-MARK = """<svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32" fill="none">
-<rect width="32" height="32" rx="11" fill="#465a87"/>
-<path d="M5 17h6l3-9 4 16 3-7h6" stroke="#f1f4ff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>"""
+def icon(name: str, size=20):
+    return (
+        f'<svg aria-hidden="true" width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" '
+        'stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'
+        f'<path d="{ICONS[name]}"/></svg>'
+    )
+
+
+def badge(name: str, color="blue"):
+    return f'<span class="glyph {color}">{icon(name, 23)}</span>'
 
 
 def connection_page(lang: str, title_ru: str, title_en: str, body: str, *, status=200, script=""):
-    return localized_page(lang, title_ru, title_en, body, status=status, script=script, style=STYLE)
+    return localized_page(lang, title_ru, title_en, body, status=status, script=script)
 
 
 def localized_page(
-    lang: str, title_ru: str, title_en: str, body: str, *, status=200, script="", style=""
+    lang: str,
+    title_ru: str,
+    title_en: str,
+    body: str,
+    *,
+    status=200,
+    script="",
+    style="",
+    layout="standard",
+    navigation="",
 ):
     switch = "".join(
         f'<button type="button" data-lang="{code}" aria-pressed="{str(lang == code).lower()}" '
@@ -118,9 +116,22 @@ def localized_page(
         for code, label in (("ru", "Русский"), ("en", "English"))
     )
     header = (
-        f'<header><div class="brand">{MARK}Google Health <b>Hub</b></div>'
-        f'<div class="langs" role="group" aria-label="Язык / Language">{switch}</div></header>'
-        f"<h1>{text(title_ru, title_en)}</h1>"
+        '<header><div class="topbar">'
+        f'<a class="brand" href="/"><span>{icon("activity", 25)}</span><div>Google Health <b>Hub</b></div></a>'
+        f'{navigation}<div class="langs" role="group" aria-label="Язык / Language">{switch}</div>'
+        "</div></header>"
+    )
+    if layout != "home":
+        title = f"<h1>{text(title_ru, title_en)}</h1>"
+        if status >= 400:
+            body = f'<section class="error">{badge("alert", "pink")}{title}{body}</section>'
+        else:
+            body = title + body
+    site = "https://michael-bill.github.io/google-health-hub/"
+    footer = (
+        f'<footer><a href="{site}" rel="noreferrer" target="_blank">{text("О проекте", "About")}</a>'
+        f'<a href="{site}privacy.html" rel="noreferrer" target="_blank">{text("Конфиденциальность", "Privacy")}</a>'
+        f'<a href="{site}terms.html" rel="noreferrer" target="_blank">{text("Условия", "Terms")}</a></footer>'
     )
     return page(
         title_ru if lang == "ru" else title_en,
@@ -129,5 +140,7 @@ def localized_page(
         script=SWITCH_LANGUAGE + script,
         lang=lang,
         header=header,
-        style=HEADER_STYLE + style,
+        style=style,
+        layout=layout,
+        footer=footer,
     )

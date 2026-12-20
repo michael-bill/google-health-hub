@@ -4,6 +4,7 @@
 !README.md
 !backend/health_hub/**/*.py
 !backend/health_hub/core/catalog.json
+!backend/health_hub/web/*.css
 !backend/health_mcp/*.py
 !frontend/package.json
 !frontend/package-lock.json
