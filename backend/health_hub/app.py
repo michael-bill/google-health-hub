@@ -36,6 +36,10 @@ def make_app(runtime: Runtime) -> Starlette:
         from .auth.oauth import OAuthBoundary
 
         routes.extend(runtime.oauth.routes())
+        if runtime.settings.web_dir:
+            from .web.client import client_routes
+
+            routes.extend(client_routes(runtime))
         middleware = [
             Middleware(
                 TrustedHostMiddleware,

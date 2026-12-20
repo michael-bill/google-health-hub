@@ -20,11 +20,16 @@ VERIFIER = "a" * 64
 
 @pytest.fixture
 async def oauth(settings, store, caller, tmp_path):
+    web = tmp_path / "dist"
+    (web / "assets").mkdir(parents=True)
+    (web / "index.html").write_text("<html>Hub</html>")
+    (web / "assets" / "test.js").write_text("void 0")
     key = tmp_path / "key.json"
     key.write_text(TokenVault.create_key_ring())
     settings = replace(
         settings,
         auth_mode="oauth",
+        web_dir=web,
         admin_user_id=caller.user_id,
         public_url=ORIGIN,
         token_key_file=key,

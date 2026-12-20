@@ -43,4 +43,5 @@ jobs:
       - name: Check server startup and packaged catalog
         run: |
           docker run -d --name hub -p 127.0.0.1:8767:8767 health-hub:test
-          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8767/healthz
+          curl --retry 10 --retry-all-errors --retry-delay 1 -fsS http://127.0.0.1:8767/healthz
+          docker exec hub test -f /app/web/index.html

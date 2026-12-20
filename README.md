@@ -6,15 +6,16 @@ Connect an MCP client to read measurements, explore trends and optionally
 log entries. Each user authorizes their own Google account.
 
 The Python server supports Streamable HTTP and local stdio. The
-[web client](frontend/) currently provides a local connectivity check.
-The personal dashboard is planned. The existing owner dashboard manages
-invitations and server usage.
+[web client](frontend/) displays activity, sleep, heart metrics, body
+measurements, logged nutrition and workouts. The separate owner dashboard
+manages invitations and server usage.
 
 | Goal | Start here |
 | --- | --- |
 | Join an existing server | [Connect a client](#connect-a-client) |
 | Host a server and invite people | [Deployment](deploy/README.md) · [Owner dashboard](#owner-dashboard) |
 | Run a local, read-only instance | [Local setup](#install-and-run-locally-forwarded-mode) |
+| View my measurements | [Personal dashboard](#personal-dashboard) |
 | Develop the web client | [Local setup and build](frontend/README.md) |
 | Review permissions and storage | [Security](SECURITY.md) · [Privacy](docs/privacy.html) |
 
@@ -114,6 +115,23 @@ deletion support was installed are eligible. Synced tracker records and
 previous exports are untouched. The client must ask the user to confirm
 the deletion. The server verifies the review and confirmation flag but cannot
 verify a conversation between an agent and its user.
+
+## Personal dashboard
+
+Open `/app/` on the same origin as your MCP server. Sign in with the Google
+account you already connected through MCP. Web login verifies your account
+using profile access. Your existing Google connection supplies the data.
+The dashboard is read-only. Sign out to end the browser session. MCP grants
+remain active independently.
+
+Select an end date and 7, 14 or 30 days. Choose a card to change the chart.
+Cards show the latest measurement in the period and its date. Averages
+include only recorded days. A dash means no value was returned. Multiple
+sleep sessions are grouped by the local date of waking. Google records are
+requested on demand, subject to the server's response cache.
+
+The Docker image includes the dashboard in OAuth mode. For installation
+without Docker see [frontend setup](frontend/README.md).
 
 ## Owner dashboard
 
@@ -316,7 +334,7 @@ TTL invalidates cached results but does not guarantee secure disk erasure.
 The [backend](backend/health_hub/) shares one Google client and SQLite store.
 Starlette hosts the HTTP application. FastMCP serves the MCP tools. The
 [frontend](frontend/README.md) uses React, TypeScript and Vite. Python
-installation and the server image build independently of Node.js.
+installation works without Node.js. The Docker build compiles the browser assets in a separate Node.js stage.
 
 ```sh
 ruff check backend tests scripts

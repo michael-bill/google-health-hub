@@ -2,8 +2,13 @@
 
 The [repository](https://github.com/michael-bill/google-health-hub) was
 renamed. Keep existing service names, image tags, private directories and
-OAuth callback URLs when updating. The server image only contains the Python
-application. The web client is currently for local development.
+OAuth callback URLs when updating. The Docker build bundles the web client in a
+separate Node.js stage. The runtime serves the compiled client at `/app/`
+in OAuth mode. For a non-Docker installation, build the
+[frontend](../frontend/README.md) and set `HEALTH_WEB_DIR` to the absolute
+path of its dist directory. Unset the variable to disable web routes.
+Pass `/app/`, `/app/assets/`, `/app/login`, `/app/logout` and `/api/v1/summary`
+through the existing HTTPS proxy. Keep the existing Google callback URL.
 
 The primary server deployment uses Python 3.11+, systemd and an existing nginx.
 Use one process and persistent private SQLite storage. Docker remains optional

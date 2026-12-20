@@ -4,12 +4,16 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "format": "prettier --write src vite.config.ts index.html",
     "build": "tsc --noEmit && vite build"
   },
   "engines": {
     "node": ">=22.12.0"
   },
   "dependencies": {
+    "@tanstack/react-query": "^5.108.9",
+    "echarts": "^6.1.0",
+    "lucide-react": "^1.94.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -17,6 +21,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "prettier": "^3.10.3",
     "typescript": "^7.1.2",
     "vite": "^8.4.4"
   }

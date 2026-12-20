@@ -7,8 +7,5 @@ export default defineConfig({
   server: {
     host: "127.0.0.1",
     strictPort: true,
-    proxy: {
-      "^/healthz$": "http://127.0.0.1:8767",
-    },
   },
 });

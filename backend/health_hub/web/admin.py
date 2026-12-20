@@ -119,7 +119,7 @@ class Admin:
         form = await request.form()
         action = form.get("action")
         if action == "login":
-            return self.provider.start_admin_login(lang)
+            return self.provider.start_browser_login(lang, admin=True)
         if not self.authenticated(session) or not secrets.compare_digest(
             session_csrf(session).encode(), str(form.get("csrf", "")).encode()
         ):

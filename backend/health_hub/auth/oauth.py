@@ -44,10 +44,12 @@ from health_hub.web.connection_pages import INVITE_COOKIE, connection_page, lang
 from health_hub.web.consent import connection_error, consent_page
 from health_hub.web.pages import SECURE_HEADERS
 
+from . import sessions
 from .oauth_store import OAuthStore
 
 MCP_SCOPES = [READ, WRITE, DELETE]
 ADMIN_LOGIN = "internal-admin"
+WEB_LOGIN = "internal-web"
 
 
 def challenge(verifier: str) -> str:
@@ -135,7 +137,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 "SELECT * FROM oauth_pending WHERE id=? AND expires_at>?",
                 (digest(request_id), time.time()),
             ).fetchone()
-        if not row or row["client_id"] == ADMIN_LOGIN:
+        if not row or row["client_id"] in (ADMIN_LOGIN, WEB_LOGIN):
             raise HealthError("AUTHORIZATION_EXPIRED_RESTART_LOGIN")
         return dict(row)
 
@@ -230,7 +232,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         except HealthError as exc:
             return connection_error(exc.code, lang)
 
-    def start_admin_login(self, lang):
+    def start_browser_login(self, lang, *, admin=False):
         self.repository.prune()
         key, state, browser, verifier = (secrets.token_urlsafe(32) for _ in range(4))
         with self.store.connect() as db:
@@ -248,7 +250,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 "google_state_hash, encrypted_verifier) VALUES(?,?,?,?,?,?,?)",
                 (
                     key,
-                    ADMIN_LOGIN,
+                    ADMIN_LOGIN if admin else WEB_LOGIN,
                     "{}",
                     time.time() + 600,
                     digest(browser),
@@ -257,10 +259,10 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 ),
             )
         return self.google_redirect(
-            [GOOGLE_SCOPE + "profile.readonly"], state, browser, verifier, admin=True, lang=lang
+            [GOOGLE_SCOPE + "profile.readonly"], state, browser, verifier, online=True, lang=lang
         )
 
-    def google_redirect(self, scopes, google_state, browser, verifier, *, admin=False, lang="ru"):
+    def google_redirect(self, scopes, google_state, browser, verifier, *, online=False, lang="ru"):
         url = "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(
             {
                 "client_id": self.settings.client_id,
@@ -268,15 +270,15 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 "response_type": "code",
                 "scope": " ".join(scopes),
                 "state": google_state,
-                "access_type": "online" if admin else "offline",
-                "prompt": "select_account" if admin else "consent",
+                "access_type": "online" if online else "offline",
+                "prompt": "select_account" if online else "consent",
                 "hl": lang,
                 "code_challenge_method": "S256",
                 "code_challenge": challenge(verifier),
             }
         )
         response = RedirectResponse(url, 303, headers=SECURE_HEADERS)
-        # Bind the Google callback to this browser only after explicit MCP consent.
+        # Bind the callback to the browser that started this sign-in or MCP consent.
         response.set_cookie(
             "__Host-health-login",
             browser,
@@ -319,8 +321,8 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
                 raise HealthError("GOOGLE_CODE_EXCHANGE_FAILED")
             tokens = response.json()
             granted = tokens.get("scope", "").split()
-            admin = row["client_id"] == ADMIN_LOGIN
-            if not admin and not set(SCOPES).issubset(granted):
+            browser_login = row["client_id"] in (ADMIN_LOGIN, WEB_LOGIN)
+            if not browser_login and not set(SCOPES).issubset(granted):
                 raise HealthError("GOOGLE_SCOPES_MISSING_RECONNECT")
             identity = await self.http.get(
                 "https://health.googleapis.com/v4/users/me/identity",
@@ -328,8 +330,12 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             )
             if identity.status_code != 200 or not identity.json().get("healthUserId"):
                 raise HealthError("GOOGLE_IDENTITY_UNAVAILABLE")
-            if admin:
-                response = self.admin.sign_in(identity.json()["healthUserId"])
+            if browser_login:
+                account = identity.json()["healthUserId"]
+                if row["client_id"] == ADMIN_LOGIN:
+                    response = self.admin.sign_in(account)
+                else:
+                    response = sessions.sign_in(self.repository, account)
                 response.delete_cookie("__Host-health-login", secure=True, httponly=True)
                 return response
             params = AuthorizationParams.model_validate_json(row["params"])
@@ -478,6 +484,9 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
     def public_endpoint(path: str) -> bool:
         return path in {
             "/admin",
+            "/app/login",
+            "/app/logout",
+            "/api/v1/summary",
             "/join",
             "/",
             "/healthz",
@@ -503,6 +512,13 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             )
             + "</p>"
         )
+        if self.settings.web_dir:
+            body = (
+                '<p><a class="cta" href="/app/">'
+                + text("Мои показатели", "My health dashboard")
+                + "</a></p>"
+                + body
+            )
         if self.admin.owner:
             body += (
                 '<p><a href="/admin">' + text("Управление доступом", "Manage access") + "</a></p>"
@@ -560,7 +576,11 @@ class OAuthBoundary:
         if len(self.buckets) >= 2000 and key not in self.buckets:
             self.buckets.pop(next(iter(self.buckets)))
         self.buckets[key] = (since, count + 1)
-        limit = 10 if path in ("/register", "/admin") and scope["method"] == "POST" else 120
+        limit = 120
+        if path == "/api/v1/summary":
+            limit = 30
+        elif path in ("/register", "/admin", "/app/login") and scope["method"] == "POST":
+            limit = 10
         if count >= limit:
             return await JSONResponse(
                 {"error": "rate_limited"}, 429, headers={"Retry-After": "60"}

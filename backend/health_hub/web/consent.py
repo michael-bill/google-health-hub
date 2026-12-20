@@ -121,6 +121,16 @@ def connection_error(code: str, lang: str):
             "Restart sign-in. If you have connected before, use the same Google account and leave the code empty. "
             "For a first connection, ask for a new invitation.",
         )
+    elif code == "GOOGLE_CONNECTION_REQUIRED":
+        help_text = (
+            text(
+                "Войдите с аккаунтом, который уже подключён к этому серверу через MCP.",
+                "Sign in with the Google account already linked to this server through MCP.",
+            )
+            + '<p><a href="/app/">'
+            + text("Повторить вход", "Try again")
+            + "</a></p>"
+        )
     elif code == "GOOGLE_SCOPES_MISSING_RECONNECT":
         help_text = text(
             "Начните вход заново и разрешите Google доступ ко всем категориям чтения. Запись можно не разрешать.",

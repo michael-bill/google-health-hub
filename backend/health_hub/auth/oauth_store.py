@@ -42,6 +42,8 @@ class OAuthStore:
                 CREATE TABLE IF NOT EXISTS google_write_grants (
                     family TEXT PRIMARY KEY, owner TEXT NOT NULL, client_id TEXT NOT NULL,
                     encrypted_refresh TEXT NOT NULL, scopes TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS web_sessions (
+                    hash TEXT PRIMARY KEY, owner TEXT NOT NULL, expires_at REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS admin_sessions (
                     hash TEXT PRIMARY KEY, owner TEXT NOT NULL, expires_at REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS invitations (
@@ -58,6 +60,7 @@ class OAuthStore:
             db.execute("DELETE FROM oauth_codes WHERE expires_at<?", (now,))
             # Keep spent refresh tokens until expiry to detect replay and revoke a family.
             db.execute("DELETE FROM oauth_grants WHERE expires_at<?", (now,))
+            db.execute("DELETE FROM web_sessions WHERE expires_at<=?", (now,))
             db.execute("DELETE FROM admin_sessions WHERE expires_at<=?", (now,))
             db.execute(
                 "DELETE FROM invitations WHERE member IS NULL AND expires_at<?",
@@ -225,6 +228,7 @@ class OAuthStore:
         db.execute("DELETE FROM oauth_codes WHERE json_extract(payload, '$.subject')=?", (uid,))
         db.execute("DELETE FROM google_connections WHERE owner=?", (uid,))
         db.execute("DELETE FROM logged_records WHERE owner=?", (uid,))
+        db.execute("DELETE FROM web_sessions WHERE owner=?", (uid,))
         db.execute("DELETE FROM admin_sessions WHERE owner=?", (uid,))
 
     def revoke_user(self, uid: str):

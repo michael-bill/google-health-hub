@@ -23,6 +23,7 @@ class Settings:
     public_url: str = ""
     admin_user_id: str = ""
     token_key_file: Path | None = None
+    web_dir: Path | None = None
     allowed_hosts: tuple[str, ...] = ("127.0.0.1:*", "localhost:*", "[::1]:*")
     allowed_origins: tuple[str, ...] = ("http://127.0.0.1:*", "http://localhost:*")
 
@@ -45,6 +46,7 @@ class Settings:
         mode = os.getenv("AUTH_MODE", "forwarded")
         public_url = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
         key_file = os.getenv("TOKEN_KEY_FILE")
+        web_dir = os.getenv("HEALTH_WEB_DIR")
         if mode not in ("forwarded", "oauth"):
             raise ValueError("AUTH_MODE must be forwarded or oauth")
         if mode == "oauth":
@@ -75,6 +77,7 @@ class Settings:
             public_url=public_url,
             admin_user_id=os.getenv("HEALTH_ADMIN_USER_ID", "").strip(),
             token_key_file=Path(key_file).expanduser() if key_file else None,
+            web_dir=Path(web_dir).expanduser() if web_dir and mode == "oauth" else None,
             allowed_hosts=tuple(
                 os.getenv("MCP_ALLOWED_HOSTS", "127.0.0.1:*,localhost:*,[::1]:*").split(",")
             ),

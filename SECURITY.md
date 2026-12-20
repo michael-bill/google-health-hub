@@ -29,6 +29,21 @@ never logs tokens or codes. Client ID Metadata Documents are not fetched; DCR
 and stored clients are supported. Public OAuth endpoints have bounded bodies,
 registration capacity and in-process rate limiting.
 
+## Personal dashboard
+
+The optional browser dashboard runs on the server's HTTPS origin. It uses
+a profile-only Google login with state, PKCE and browser binding to identify
+an already linked account. Its eight-hour HttpOnly cookie is separate from
+admin and MCP authentication. SQLite stores only a session hash, owner and
+expiry. Logout removes the session. Disconnect removes all web sessions for
+the account. Login and logout require a same-origin POST.
+
+The summary endpoint checks the active user and Google identity, including
+before cached reads. It takes only a date and a bounded period, resolves its
+own user and returns a read-only projection of the data. There is no CORS
+grant. Private responses are marked no-store. Never expose source directories
+or private files through the frontend asset path.
+
 ## Optional writes and invitations
 
 - The server asks for explicit user consent on each connection. Reading

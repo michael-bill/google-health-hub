@@ -1,22 +1,13 @@
-# Google Health Hub web client
+# Google Health Hub dashboard
 
-React, strict TypeScript and Vite. The development page checks the local
-server through `GET /healthz`. It only reports process availability. It has
-no sign-in, health records or Google credentials.
+React, strict TypeScript, Vite, TanStack Query and Apache ECharts. Production
+serves the bundle from the same HTTPS origin as the Python server. The
+dashboard reads `GET /api/v1/summary?date=YYYY-MM-DD&days=7` using an HttpOnly
+session cookie. The date is inclusive. Supported periods are 7, 14 and 30 days.
 
-## Run locally
+## Develop locally
 
-Install the [Python project](../CONTRIBUTING.md) first. In a shell without
-Google or Hub environment variables, start the HTTP server from the repository
-root with a temporary database. This example skips the private project .env.
-
-```sh
-workdir=$(mktemp -d)
-SQLITE_PATH="$workdir/test.sqlite3" EXPORT_DIR="$workdir/exports" \
-  google-health-hub --env-file /dev/null serve
-```
-
-In a second terminal, use Node.js 24 and npm from the repository root.
+Use Node.js 24 and npm from the repository root.
 
 ```sh
 cd frontend
@@ -24,14 +15,16 @@ npm ci --ignore-scripts
 npm run dev
 ```
 
-Open [the local client](http://127.0.0.1:5173/app/). Vite proxies only the
-liveness check to `127.0.0.1:8767`. Keep secrets out of the frontend environment
-and bundle. Run `npm run build` to type-check and build `dist/`.
+[The Vite development page](http://127.0.0.1:5173/app/) uses synthetic data
+and does not contact Google. Run `npm run build` to type-check and create
+`dist/`. The demo is excluded from production. Run `npm run format` to format
+the source.
 
-## Planned dashboard
+## Run with Google
 
-The production server does not serve this development page. The intended
-layout is a same-origin app under `/app/` with session-protected JSON routes
-under `/api/v1/`. The server will resolve the signed-in user and call
-`HealthService`. Google credentials stay on the server. Existing MCP clients
-keep using `/mcp`, and the owner manages invitations at `/admin`.
+The Docker build includes the dashboard. For a Python installation, point
+`HEALTH_WEB_DIR` to the absolute path of the built `frontend/dist` directory.
+See [Deployment](../deploy/README.md). Sign in at `/app/` with an account
+already connected through MCP. Keep secrets out of the frontend environment
+and bundle. The dashboard never accepts MCP tokens, upstream credentials
+or user IDs from the browser.
