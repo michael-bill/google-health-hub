@@ -1,16 +1,34 @@
-# Google Health MCP
+# Google Health Hub
 
-Read Fitbit history and log measurements from an MCP client using the
-[Google Health API](https://developers.google.com/health/data-types). Python 3.11+,
-SQLite, Streamable HTTP and local stdio. This is self-hosted software. Each person
-connects their own Google account.
+A self-hosted project for accessing Fitbit history through the
+[Google Health API](https://developers.google.com/health/data-types).
+Connect an MCP client to read measurements, explore trends and optionally
+log entries. Each user authorizes their own Google account.
+
+The Python server supports Streamable HTTP and local stdio. The
+[web client](frontend/) currently provides a local connectivity check.
+The personal dashboard is planned. The existing owner dashboard manages
+invitations and server usage.
 
 | Goal | Start here |
 | --- | --- |
 | Join an existing server | [Connect a client](#connect-a-client) |
 | Host a server and invite people | [Deployment](deploy/README.md) · [Owner dashboard](#owner-dashboard) |
 | Run a local, read-only instance | [Local setup](#install-and-run-locally-forwarded-mode) |
+| Develop the web client | [Local setup and build](frontend/README.md) |
 | Review permissions and storage | [Security](SECURITY.md) · [Privacy](docs/privacy.html) |
+
+## Upgrading from Google Health MCP
+
+The repository is now `michael-bill/google-health-hub`. Existing MCP connections,
+OAuth callbacks, deployment paths and databases are unchanged. The Python
+distribution keeps its `google-health-mcp` name for in-place upgrades.
+Both `google-health-mcp` and `python -m health_mcp` still work. For an existing
+editable checkout, reinstall after pulling the new package layout.
+
+```sh
+python -m pip install -e '.[test]'
+```
 
 ## Connect a client
 
@@ -128,8 +146,8 @@ OAuth client JSON. Obtain a refresh token using your own OAuth client and the
 seven scopes below. Never paste credentials into an assistant or public issue.
 
 ```sh
-google-health-mcp add-user owner --credentials-file .secrets/client.env
-google-health-mcp serve --transport http
+google-health-hub add-user owner --credentials-file .secrets/client.env
+google-health-hub serve --transport http
 ```
 
 `add-user` generates a personal MCP key, writes it directly to a mode-0600 file,
@@ -161,7 +179,7 @@ Clients without configurable headers can use the OAuth mode below. Alternatively
 run one local copy per user:
 
 ```sh
-google-health-mcp serve --transport stdio --credentials-file .secrets/client.env
+google-health-hub serve --transport stdio --credentials-file .secrets/client.env
 ```
 
 ## Browser login (OAuth mode)
@@ -175,7 +193,7 @@ PUBLIC_BASE_URL=https://health.example.com
 TOKEN_KEY_FILE=/private/path/token-keys.json
 ```
 
-Create the key file once with `google-health-mcp init-vault --key-file ...`.
+Create the key file once with `google-health-hub init-vault --key-file ...`.
 Never regenerate it over an existing deployment. Keep an encrypted backup of the
 key ring separate from database backups. Google client credentials remain in the
 server's private OAuth JSON file.
@@ -256,8 +274,8 @@ the operator removes them; no anonymous download URLs are generated.
 ## Multiple users
 
 ```sh
-google-health-mcp add-user friend --credentials-file .secrets/friend.env
-google-health-mcp revoke-user friend
+google-health-hub add-user friend --credentials-file .secrets/friend.env
+google-health-hub revoke-user friend
 ```
 
 Deliver the key privately. In forwarded mode each friend keeps their Google token
@@ -269,8 +287,8 @@ are isolated by owner. Switching Google accounts requires a new MCP user.
 ## Statistics
 
 ```sh
-google-health-mcp stats --days 30
-google-health-mcp prune
+google-health-hub stats --days 30
+google-health-hub prune
 ```
 
 Reports include calls/errors/average latency by tool, daily activity, active users,
@@ -295,11 +313,16 @@ TTL invalidates cached results but does not guarantee secure disk erasure.
 
 ## Development
 
+The [backend](backend/health_hub/) shares one Google client and SQLite store.
+Starlette hosts the HTTP application. FastMCP serves the MCP tools. The
+[frontend](frontend/README.md) uses React, TypeScript and Vite. Python
+installation and the server image build independently of Node.js.
+
 ```sh
-ruff check src tests scripts
-ruff format --check src tests scripts
+ruff check backend tests scripts
+ruff format --check backend tests scripts
 pytest -q
-google-health-mcp smoke
+google-health-hub smoke
 python scripts/verify_live.py
 python scripts/verify_flow.py
 ```
@@ -339,4 +362,4 @@ See [Google permissions](https://developers.google.com/health/scopes).
 Listing a scope does not update existing grants or complete Google verification.
 
 The documentation/privacy website is published from `docs/` at
-https://michael-bill.github.io/google-health-mcp/.
+https://michael-bill.github.io/google-health-hub/.

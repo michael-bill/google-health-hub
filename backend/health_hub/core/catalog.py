@@ -8,7 +8,7 @@ from importlib.resources import files
 from .errors import HealthError
 
 CATALOG = {
-    r["name"]: r for r in json.loads(files("health_mcp").joinpath("catalog.json").read_text())
+    r["name"]: r for r in json.loads(files(__package__).joinpath("catalog.json").read_text())
 }
 GOOGLE_SCOPE = "https://www.googleapis.com/auth/googlehealth."
 SCOPES = [

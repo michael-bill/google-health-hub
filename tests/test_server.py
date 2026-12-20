@@ -6,7 +6,8 @@ import pytest
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-from health_mcp.server import Runtime, make_app
+from health_hub.app import make_app
+from health_hub.runtime import Runtime
 
 
 @pytest.fixture
@@ -17,7 +18,7 @@ async def app(settings, store, google, caller):
     stop = asyncio.Event()
 
     async def run_lifespan():
-        async with application.app.router.lifespan_context(application.app):
+        async with application.router.lifespan_context(application):
             ready.set()
             await stop.wait()
 
@@ -103,3 +104,38 @@ async def test_exports_require_same_user(app, store, settings, caller):
                 headers={"Authorization": "Bearer alice-mcp"},
             )
         ).status_code == 200
+
+
+async def test_http_boundaries_in_forwarded_mode(app, fake):
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        assert (await client.get("/healthz")).json() == {"status": "ok"}
+        for path in ("/mcp", "/exports/" + "a" * 32):
+            response = await client.get(path)
+            assert response.status_code == 401
+            assert response.headers["www-authenticate"] == "Bearer"
+        for path in ("/admin", "/authorize", "/oauth/google/callback", "/unknown"):
+            assert (await client.get(path)).status_code == 404
+    assert not fake.requests
+
+
+async def test_http_boundaries_in_oauth_mode(oauth):
+    client, runtime, _ = oauth
+    assert (await client.get("/healthz")).json() == {"status": "ok"}
+    assert (await client.get("/healthz", headers={"Host": "other.test"})).status_code == 400
+    assert "Google Health <b>Hub</b>" in (await client.get("/")).text
+    for path in ("/mcp", "/exports/" + "a" * 32):
+        response = await client.get(path, headers={"Authorization": "Bearer alice-mcp"})
+        assert response.status_code == 401
+        assert (
+            runtime.oauth.origin + "/.well-known/oauth-protected-resource/mcp"
+            in (response.headers["www-authenticate"])
+        )
+
+
+async def test_http_lifespan_owns_google_client(settings, store, google):
+    app = make_app(Runtime(settings, store=store, google=google))
+    async with app.router.lifespan_context(app):
+        assert not google.http.is_closed
+    assert google.http.is_closed

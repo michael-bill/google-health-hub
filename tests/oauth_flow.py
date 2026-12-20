@@ -6,11 +6,12 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 
-from health_mcp.catalog import SCOPES
-from health_mcp.google import GoogleClient
-from health_mcp.oauth import challenge
-from health_mcp.server import Runtime, make_app
-from health_mcp.vault import TokenVault
+from health_hub.app import make_app
+from health_hub.auth.oauth import challenge
+from health_hub.auth.vault import TokenVault
+from health_hub.core.catalog import SCOPES
+from health_hub.core.google import GoogleClient
+from health_hub.runtime import Runtime
 
 ORIGIN = "https://health.test"
 REDIRECT = "http://127.0.0.1:49123/callback"
@@ -82,13 +83,10 @@ async def oauth(settings, store, caller, tmp_path):
     google = GoogleClient(httpx.AsyncClient(transport=httpx.MockTransport(upstream)))
     runtime = Runtime(settings, store=store, google=google)
     application = make_app(runtime)
-    starlette = application
-    while not hasattr(starlette, "router"):
-        starlette = starlette.app
     ready, stop = asyncio.Event(), asyncio.Event()
 
     async def lifespan():
-        async with starlette.router.lifespan_context(starlette):
+        async with application.router.lifespan_context(application):
             ready.set()
             await stop.wait()
 

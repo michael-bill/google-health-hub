@@ -9,7 +9,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from oauth_flow import ORIGIN, authorization_code, begin, exchange, register
 
-from health_mcp.catalog import GOOGLE_WRITES, SCOPES, WRITE_SCOPES
+from health_hub.core.catalog import GOOGLE_WRITES, SCOPES, WRITE_SCOPES
 
 AT = "2026-03-16T08:15:00+03:00"
 SPAN = {"start": AT, "end": "2026-03-16T09:00:00+03:00"}

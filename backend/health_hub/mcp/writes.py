@@ -8,8 +8,8 @@ from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from .catalog import DELETE
-from .errors import HealthError
+from health_hub.core.catalog import DELETE
+from health_hub.core.errors import HealthError
 
 Timestamp = Annotated[
     str, Field(description="ISO 8601 timestamp with UTC offset, e.g. 2026-03-16T08:15:00+03:00")
@@ -61,7 +61,7 @@ def interval(start: str, end: str | None = None) -> dict:
     }
 
 
-def register_writes(mcp: FastMCP, runtime) -> None:
+def register_writes(mcp: FastMCP, runtime, invoke) -> None:
     write = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True)
 
     async def create(ctx, tool, name, field, build):
@@ -69,7 +69,7 @@ def register_writes(mcp: FastMCP, runtime) -> None:
             point = {"dataSource": {"recordingMethod": "MANUAL"}, field: build()}
             return await runtime.service.create(caller, name, point)
 
-        return await runtime.invoke(tool, ctx, run, write_type=name)
+        return await invoke(tool, ctx, run, write_type=name)
 
     @mcp.tool(annotations=write)
     async def log_weight(
@@ -195,7 +195,7 @@ def register_writes(mcp: FastMCP, runtime) -> None:
         and time to the user and ask for confirmation. Keep review_id for delete_record.
         A new preview replaces the previous review and expires in five minutes.
         """
-        return await runtime.invoke(
+        return await invoke(
             "preview_delete",
             ctx,
             lambda c: runtime.service.preview_delete(c, data_type, record_id),
@@ -223,6 +223,4 @@ def register_writes(mcp: FastMCP, runtime) -> None:
                 raise HealthError("DELETE_CONFIRMATION_REQUIRED")
             return await runtime.service.delete(caller, data_type, record_id, review_id)
 
-        return await runtime.invoke(
-            "delete_record", ctx, run, write_type=data_type, operation=DELETE
-        )
+        return await invoke("delete_record", ctx, run, write_type=data_type, operation=DELETE)

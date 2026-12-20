@@ -4,11 +4,11 @@ import logging
 import httpx
 import pytest
 
-from health_mcp.catalog import CATALOG, build_filter
-from health_mcp.config import Settings
-from health_mcp.errors import HealthError
-from health_mcp.google import Counters, Credentials
-from health_mcp.service import Caller
+from health_hub.config import Settings
+from health_hub.core.catalog import CATALOG, build_filter
+from health_hub.core.errors import HealthError
+from health_hub.core.google import Counters, Credentials
+from health_hub.core.service import Caller
 
 
 async def test_export_returns_checkpoint_after_upstream_failure(service, caller, fake):

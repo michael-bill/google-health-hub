@@ -7,7 +7,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from .errors import HealthError
+from health_hub.core.errors import HealthError
 
 
 class TokenVault:

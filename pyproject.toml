@@ -3,29 +3,41 @@ requires = ["setuptools>=75"]
 build-backend = "setuptools.build_meta"
 
 [project]
+# Keep the distribution name so pip upgrades existing installations in place.
 name = "google-health-mcp"
 version = "0.1.0"
-description = "Private Google Health MCP with optional logging, per-user credentials and usage statistics"
+description = "Google Health Hub server with MCP tools and per-user Google Health access"
 requires-python = ">=3.11"
-dependencies = ["mcp>=1.30,<2", "httpx>=0.28,<0.29", "python-dotenv>=1.2,<2", "uvicorn>=0.31,<1", "cryptography>=47,<51"]
+dependencies = [
+  "mcp>=1.30,<2",
+  "starlette>=0.48,<2",
+  "httpx>=0.28,<0.29",
+  "python-dotenv>=1.2,<2",
+  "uvicorn>=0.31,<1",
+  "cryptography>=47,<51",
+]
 
 [project.optional-dependencies]
 test = ["pytest>=8,<10", "pytest-asyncio>=1,<2", "ruff>=0.16,<1"]
 
 [project.scripts]
-google-health-mcp = "health_mcp.cli:main"
+google-health-hub = "health_hub.cli:main"
+google-health-mcp = "health_hub.cli:main"
 
 [tool.setuptools.packages.find]
-where = ["src"]
+where = ["backend"]
+include = ["health_hub*", "health_mcp"]
+namespaces = false
 
 [tool.setuptools.package-data]
-health_mcp = ["catalog.json"]
+"health_hub.core" = ["catalog.json"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
 
 [tool.ruff]
+src = ["backend"]
 target-version = "py311"
 line-length = 100
 

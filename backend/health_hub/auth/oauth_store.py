@@ -8,10 +8,11 @@ import uuid
 
 from mcp.server.auth.provider import AuthorizationCode
 
-from .catalog import GOOGLE_WRITES, MUTATIONS
-from .errors import HealthError
-from .google import Credentials
-from .store import Store, digest
+from health_hub.core.catalog import GOOGLE_WRITES, MUTATIONS
+from health_hub.core.errors import HealthError
+from health_hub.core.google import Credentials
+from health_hub.core.store import Store, digest
+
 from .vault import TokenVault
 
 

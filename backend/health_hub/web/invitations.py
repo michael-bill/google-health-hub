@@ -80,7 +80,7 @@ def join_page(lang):
         + "</button></form></section>"
     )
     return connection_page(
-        lang, "Приглашение в Google Health MCP", "Google Health MCP invitation", body, script=JOIN
+        lang, "Приглашение в Google Health Hub", "Google Health Hub invitation", body, script=JOIN
     )
 
 

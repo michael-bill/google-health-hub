@@ -5,8 +5,8 @@ import pytest
 from oauth_flow import ORIGIN, authorization_code, begin, exchange, register
 from starlette.requests import Request
 
-from health_mcp.catalog import GOOGLE_WRITES, SCOPES
-from health_mcp.connection_pages import LANG_COOKIE, language
+from health_hub.core.catalog import GOOGLE_WRITES, SCOPES
+from health_hub.web.connection_pages import LANG_COOKIE, language
 
 
 @pytest.mark.parametrize(

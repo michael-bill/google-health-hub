@@ -2,10 +2,10 @@ import httpx
 import pytest
 from oauth_flow import oauth as oauth
 
-from health_mcp.config import Settings
-from health_mcp.google import Counters, Credentials, GoogleClient
-from health_mcp.service import Caller, HealthService
-from health_mcp.store import Store
+from health_hub.config import Settings
+from health_hub.core.google import Counters, Credentials, GoogleClient
+from health_hub.core.service import Caller, HealthService
+from health_hub.core.store import Store
 
 
 @pytest.fixture

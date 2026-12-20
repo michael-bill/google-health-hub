@@ -3,6 +3,6 @@
 # to the private pipe consumed by the MCP client.
 [mcp_servers.google_health]
 url = "http://127.0.0.1:8767/mcp"
-http_headers_helper = "/absolute/path/google-health-mcp/.venv/bin/google-health-mcp --env-file /absolute/path/google-health-mcp/.env headers --credentials-file /absolute/path/google-health-mcp/.secrets/client.env"
+http_headers_helper = "/absolute/path/google-health-hub/.venv/bin/google-health-mcp --env-file /absolute/path/google-health-hub/.env headers --credentials-file /absolute/path/google-health-hub/.secrets/client.env"
 startup_timeout_sec = 30
 tool_timeout_sec = 180

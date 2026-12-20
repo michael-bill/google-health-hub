@@ -7,10 +7,10 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from oauth_flow import ORIGIN, authorization_code, begin, exchange, google_redirect, register
 
-from health_mcp.catalog import SCOPES
-from health_mcp.errors import HealthError
-from health_mcp.store import digest
-from health_mcp.vault import TokenVault
+from health_hub.auth.vault import TokenVault
+from health_hub.core.catalog import SCOPES
+from health_hub.core.errors import HealthError
+from health_hub.core.store import digest
 
 
 async def test_oauth_end_to_end_sdk_and_encrypted_storage(oauth):

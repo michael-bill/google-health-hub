@@ -3,7 +3,7 @@ import asyncio
 import httpx
 import pytest
 
-from health_mcp.errors import HealthError
+from health_hub.core.errors import HealthError
 
 
 async def test_refresh_is_single_flight(google, caller, fake):

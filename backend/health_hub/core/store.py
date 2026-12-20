@@ -259,6 +259,15 @@ class Store:
             ).fetchone()
         return dict(row) if row else None
 
+    def export_ready(self, owner: str, eid: str) -> bool:
+        with self.connect() as db:
+            return (
+                db.execute(
+                    "SELECT 1 FROM exports WHERE id=? AND owner=? AND complete=1", (eid, owner)
+                ).fetchone()
+                is not None
+            )
+
     def event(self, user_id, tool, outcome, duration_ms, counters, error_code=None):
         event = dict(
             at=datetime.now(UTC).isoformat(),

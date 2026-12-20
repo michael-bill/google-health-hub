@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-from health_mcp.catalog import CATALOG
+from health_hub.core.catalog import CATALOG
 
 
 async def main():

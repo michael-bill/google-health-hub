@@ -5,10 +5,10 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from oauth_flow import ORIGIN, authorization_code, begin, exchange, google_redirect
 
-from health_mcp.admin import ADMIN_COOKIE
-from health_mcp.connection_pages import INVITE_COOKIE, LANG_COOKIE
-from health_mcp.errors import HealthError
-from health_mcp.google import Counters
+from health_hub.core.errors import HealthError
+from health_hub.core.google import Counters
+from health_hub.web.admin import ADMIN_COOKIE
+from health_hub.web.connection_pages import INVITE_COOKIE, LANG_COOKIE
 
 HEADERS = {"Origin": ORIGIN}
 

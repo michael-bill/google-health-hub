@@ -1,4 +1,9 @@
-# Deployment
+# Deploying Google Health Hub
+
+The [repository](https://github.com/michael-bill/google-health-hub) was
+renamed. Keep existing service names, image tags, private directories and
+OAuth callback URLs when updating. The server image only contains the Python
+application. The web client is currently for local development.
 
 The primary server deployment uses Python 3.11+, systemd and an existing nginx.
 Use one process and persistent private SQLite storage. Docker remains optional

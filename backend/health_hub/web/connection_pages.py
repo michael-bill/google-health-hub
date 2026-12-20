@@ -118,7 +118,7 @@ def localized_page(
         for code, label in (("ru", "Русский"), ("en", "English"))
     )
     header = (
-        f'<header><div class="brand">{MARK}Google Health <b>MCP</b></div>'
+        f'<header><div class="brand">{MARK}Google Health <b>Hub</b></div>'
         f'<div class="langs" role="group" aria-label="Язык / Language">{switch}</div></header>'
         f"<h1>{text(title_ru, title_en)}</h1>"
     )

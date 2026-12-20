@@ -118,7 +118,7 @@ def page(title: str, body: str, status: int = 200, *, script="", lang="en", head
         body += f'<script nonce="{nonce}">{script}</script>'
     heading = html.escape(title)
     if not header:
-        header = f"<header><span>✳ Google Health MCP</span></header><h1>{heading}</h1>"
+        header = f"<header><span>✳ Google Health Hub</span></header><h1>{heading}</h1>"
     return HTMLResponse(
         f'<!doctype html><html lang="{lang}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'

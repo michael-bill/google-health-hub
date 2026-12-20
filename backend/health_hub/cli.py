@@ -10,11 +10,12 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from health_hub.core.errors import HealthError
+from health_hub.core.google import Counters, Credentials, GoogleClient
+from health_hub.core.service import Caller, HealthService
+from health_hub.core.store import Store
+
 from .config import Settings
-from .errors import HealthError
-from .google import Counters, Credentials, GoogleClient
-from .service import Caller, HealthService
-from .store import Store
 
 
 def private_write(path: str | Path, content: str) -> None:
@@ -65,7 +66,7 @@ async def smoke(settings: Settings, store: Store, token: str) -> None:
 
 def main() -> int:
     os.umask(0o077)
-    parser = argparse.ArgumentParser(description="Private Google Health MCP")
+    parser = argparse.ArgumentParser(description="Google Health Hub")
     parser.add_argument("--env-file", default=".env")
     sub = parser.add_subparsers(dest="command", required=True)
     serve = sub.add_parser("serve")
@@ -112,7 +113,7 @@ def main() -> int:
         return 0
     try:
         if args.command == "init-vault":
-            from .vault import TokenVault
+            from health_hub.auth.vault import TokenVault
 
             private_write(args.key_file, TokenVault.create_key_ring())
             print("Encryption key created; value not printed")
@@ -124,8 +125,8 @@ def main() -> int:
         settings = Settings.load(args.env_file)
         store = Store(settings.database)
         if args.command in ("import-google", "disconnect-google"):
-            from .oauth_store import OAuthStore
-            from .vault import TokenVault
+            from health_hub.auth.oauth_store import OAuthStore
+            from health_hub.auth.vault import TokenVault
 
             if settings.auth_mode != "oauth":
                 raise HealthError("OAUTH_MODE_REQUIRED")
@@ -159,7 +160,7 @@ def main() -> int:
                         credentials, counters, "GET", "users/me/identity"
                     )
                     access = await google.access(credentials, counters)
-                    from .catalog import SCOPES
+                    from health_hub.core.catalog import SCOPES
 
                     if not set(SCOPES).issubset(access.scopes):
                         raise HealthError("GOOGLE_SCOPES_MISSING_RECONNECT")
@@ -211,8 +212,8 @@ def main() -> int:
         elif args.command == "prune":
             store.prune()
             if settings.auth_mode == "oauth":
-                from .oauth_store import OAuthStore
-                from .vault import TokenVault
+                from health_hub.auth.oauth_store import OAuthStore
+                from health_hub.auth.vault import TokenVault
 
                 OAuthStore(
                     store,
@@ -225,7 +226,9 @@ def main() -> int:
             load_dotenv(args.credentials_file, override=False)
             asyncio.run(smoke(settings, store, os.getenv("HEALTH_MCP_TOKEN", "")))
         elif args.command == "serve":
-            from .server import Runtime, make_app, make_server
+            from .app import make_app
+            from .mcp.server import make_server
+            from .runtime import Runtime
 
             logging.basicConfig(level=logging.CRITICAL)
             usage = logging.getLogger("health_mcp.usage")
@@ -251,9 +254,9 @@ def main() -> int:
                         settings.refresh_token,
                     ),
                 )
-            runtime = Runtime(settings, store=store, local_caller=local)
+            runtime = Runtime(settings, store=store)
             if args.transport == "stdio":
-                make_server(runtime).run(transport="stdio")
+                make_server(runtime, local_caller=local).run(transport="stdio")
             else:
                 import uvicorn
 

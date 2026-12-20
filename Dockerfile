@@ -2,7 +2,7 @@ FROM python:3.13-slim
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MCP_HOST=0.0.0.0 MCP_PORT=8767
 WORKDIR /app
 COPY pyproject.toml README.md ./
-COPY src ./src
+COPY backend ./backend
 RUN pip install --no-cache-dir . \
     && useradd --uid 10001 --create-home health \
     && mkdir -p /app/data \

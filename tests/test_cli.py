@@ -74,3 +74,12 @@ async def test_stdio_client_discovers_tools(settings, store, tmp_path):
             assert not result.isError
             payload = result.structuredContent or json.loads(result.content[0].text)
             assert len(payload["types"]) == 37
+
+
+def test_hub_and_legacy_entry_points():
+    for name in ("health_hub", "health_mcp"):
+        result = subprocess.run(
+            [sys.executable, "-m", name, "--help"], capture_output=True, text=True, check=True
+        )
+        assert "Google Health Hub" in result.stdout
+        assert "serve" in result.stdout

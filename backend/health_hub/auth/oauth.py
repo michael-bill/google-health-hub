@@ -28,14 +28,23 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse
 from starlette.routing import Route
 
-from .admin import Admin
-from .catalog import DELETE, GOOGLE_SCOPE, GOOGLE_WRITES, MUTATIONS, READ, SCOPES, WRITE
-from .connection_pages import INVITE_COOKIE, connection_page, language, text
-from .consent import connection_error, consent_page
-from .errors import HealthError
+from health_hub.core.catalog import (
+    DELETE,
+    GOOGLE_SCOPE,
+    GOOGLE_WRITES,
+    MUTATIONS,
+    READ,
+    SCOPES,
+    WRITE,
+)
+from health_hub.core.errors import HealthError
+from health_hub.core.store import digest
+from health_hub.web.admin import Admin
+from health_hub.web.connection_pages import INVITE_COOKIE, connection_page, language, text
+from health_hub.web.consent import connection_error, consent_page
+from health_hub.web.pages import SECURE_HEADERS
+
 from .oauth_store import OAuthStore
-from .pages import SECURE_HEADERS
-from .store import digest
 
 MCP_SCOPES = [READ, WRITE, DELETE]
 ADMIN_LOGIN = "internal-admin"
